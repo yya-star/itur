@@ -1,0 +1,432 @@
+// What the page asks for, and the answers. One request and one answer, in JSON.
+use crate::{
+    find::{self, Found, Hit, Limits, Plan},
+    hebrew,
+    index::{self, Job, Store, NAMES},
+    Result,
+};
+use serde_json::{json, Value};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use tantivy::{schema::Value as _, Searcher, TantivyDocument};
+
+/// Results in one answer.
+const PAGE: usize = 30;
+/// About so many letters of a document are shown at once.
+const SHOWN: usize = 120_000;
+
+/// The last search, so that more of it can be shown, in the same order.
+struct Last {
+    asked: Value,
+    searcher: Searcher,
+    found: Found,
+    begins: bool,
+    took: f64,
+}
+pub struct Engine {
+    dir: PathBuf,
+    settings: Mutex<Value>,
+    store: Store,
+    last: Mutex<Option<Last>>,
+}
+/// Where the program keeps its own files.
+pub fn home() -> PathBuf {
+    let var = |k| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    var("ITUR_DATA")
+        .or_else(|| Some(var("LOCALAPPDATA")?.join("Itur")))
+        .or_else(|| Some(var("HOME")?.join(".itur")))
+        .unwrap_or_else(|| "itur-data".into())
+}
+impl Engine {
+    pub fn open(dir: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("settings.json");
+        let settings = match std::fs::read(&file) {
+            Ok(b) => serde_json::from_slice::<Value>(&b)
+                .ok()
+                .filter(Value::is_object)
+                .unwrap_or_else(|| {
+                    // Kept aside, and not written over.
+                    let _ = std::fs::rename(&file, dir.join("settings.damaged.json"));
+                    json!({})
+                }),
+            Err(_) => json!({}),
+        };
+        let store = Store::open(&dir, folders(&settings))?;
+        Ok(Self {
+            dir,
+            settings: Mutex::new(settings),
+            store,
+            last: Mutex::new(None),
+        })
+    }
+    pub fn answer(&self, msg: &Value) -> Value {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.request(msg)));
+        let mut v = match r {
+            Ok(Ok(v)) => v,
+            Ok(Err(e)) => json!({ "error": e.to_string() }),
+            Err(_) => json!({"error":"הפעולה נכשלה"}),
+        };
+        v["seq"] = msg["seq"].clone();
+        v
+    }
+    fn request(&self, msg: &Value) -> Result<Value> {
+        let path = || msg["path"].as_str().ok_or("חסר נתיב");
+        match msg["op"].as_str().unwrap_or("") {
+            "state" => self.state(),
+            "search" => self.search(msg),
+            "text" => self.text(msg),
+            "add" => self.add(Path::new(path()?)),
+            "remove" => {
+                let mut list = folders(&self.settings.lock().unwrap());
+                list.retain(|p| p != Path::new(path().unwrap_or("")));
+                self.keep(list)
+            }
+            "refresh" => {
+                self.store.ask(Job::All);
+                self.state()
+            }
+            "anew" => {
+                self.store.ask(Job::Anew);
+                self.state()
+            }
+            "prefs" => {
+                let mut s = self.settings.lock().unwrap();
+                s["prefs"] = msg["prefs"].clone();
+                self.write(&s)?;
+                Ok(json!({}))
+            }
+            "problems" => self.problems(),
+            "open" | "show" => {
+                // Only what was indexed is given to another program.
+                let p = path()?;
+                self.store.document(p)?;
+                if !Path::new(p).is_file() {
+                    return Err("הקובץ אינו במקומו".into());
+                }
+                crate::outside(Path::new(p), msg["op"] == "show")?;
+                Ok(json!({}))
+            }
+            op => Err(format!("פעולה לא מוכרת: {op}").into()),
+        }
+    }
+    fn state(&self) -> Result<Value> {
+        let p = self.store.progress.lock().unwrap().clone();
+        let s = self.settings.lock().unwrap();
+        Ok(json!({
+            "folders": s["folders"].as_array().cloned().unwrap_or_default(),
+            "prefs": s["prefs"],
+            "documents": self.store.reader.searcher().num_docs(),
+            "busy": p.busy || p.asked > 0, "done": p.done, "total": p.total, "now": p.now,
+            "problem": p.error,
+            "missing": p.missing,
+            "version": env!("CARGO_PKG_VERSION"),
+        }))
+    }
+    fn write(&self, v: &Value) -> Result<()> {
+        let file = self.dir.join("settings.json");
+        let new = self.dir.join("settings.new");
+        std::fs::write(&new, serde_json::to_vec_pretty(v)?)?;
+        std::fs::rename(new, file)?;
+        Ok(())
+    }
+    fn add(&self, p: &Path) -> Result<Value> {
+        if !p.is_absolute() || !p.is_dir() {
+            return Err("התיקייה לא נמצאה".into());
+        }
+        // The same folder written in another way is the same.
+        let p: PathBuf = p.components().collect();
+        if p.starts_with(&self.dir) {
+            return Err("זו התיקייה של איתור עצמה".into());
+        }
+        let mut list = folders(&self.settings.lock().unwrap());
+        if let Some(up) = list.iter().find(|f| p.starts_with(f)) {
+            return Err(format!("התיקייה כבר כלולה ב־{}", up.display()).into());
+        }
+        list.retain(|f| !f.starts_with(&p));
+        list.push(p);
+        self.keep(list)
+    }
+    fn keep(&self, list: Vec<PathBuf>) -> Result<Value> {
+        {
+            let mut s = self.settings.lock().unwrap();
+            let mut new = s.clone();
+            new["folders"] = json!(list);
+            self.write(&new)?;
+            *s = new;
+        }
+        self.store.set_roots(list);
+        self.state()
+    }
+    /// The files that are found by their names only, and why.
+    fn problems(&self) -> Result<Value> {
+        const MOST: usize = 500;
+        let s = self.store.reader.searcher();
+        let (mut list, mut total) = (vec![], 0);
+        for (n, r) in s.segment_readers().iter().enumerate() {
+            let state = r.fast_fields().u64("state")?;
+            for d in r.doc_ids_alive() {
+                if state.first(d).unwrap_or(0) == 0 {
+                    continue;
+                }
+                total += 1;
+                if list.len() < MOST {
+                    let d: TantivyDocument = s.doc(tantivy::DocAddress::new(n as u32, d))?;
+                    let f = &self.store.fields;
+                    list.push(json!({"path":text(&d, f.path),"name":text(&d, f.name),"why":text(&d, f.why)}))
+                }
+            }
+        }
+        Ok(json!({"list":list,"total":total}))
+    }
+    fn search(&self, msg: &Value) -> Result<Value> {
+        let start = std::time::Instant::now();
+        let f = &self.store.fields;
+        let from = msg["from"].as_u64().unwrap_or(0) as usize;
+        let mut asked = msg.clone();
+        for k in ["seq", "from", "op"] {
+            asked.as_object_mut().ok_or("בקשה פגומה")?.remove(k);
+        }
+        let mut last = self.last.lock().unwrap();
+        if from == 0 || last.as_ref().is_none_or(|l| l.asked != asked) {
+            let limits = Limits {
+                kinds: msg["kinds"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_u64).collect())
+                    .unwrap_or_default(),
+                folder: msg["folder"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(Into::into),
+                since: msg["since"].as_u64().unwrap_or(0),
+            };
+            let searcher = self.store.reader.searcher();
+            let mut plan = Plan::new(msg);
+            let mut found = find::search(&searcher, f, &plan, &limits)?;
+            // Nothing: perhaps the last word is still being written.
+            let mut begins = false;
+            if found.kinds.iter().sum::<usize>() == 0 && !plan.words.is_empty() {
+                plan.words.last_mut().unwrap().begins = true;
+                found = find::search(&searcher, f, &plan, &limits)?;
+                begins = !found.hits.is_empty();
+            }
+            order(&mut found, &searcher, msg["sort"].as_str().unwrap_or(""))?;
+            *last = Some(Last {
+                asked,
+                searcher,
+                found,
+                begins,
+                took: start.elapsed().as_secs_f64() * 1000.0,
+            });
+        }
+        let l = last.as_ref().unwrap();
+        let mut plan = Plan::new(msg);
+        if let (true, Some(w)) = (l.begins, plan.words.last_mut()) {
+            w.begins = true
+        }
+        let mut hits = vec![];
+        for h in l.found.hits.iter().skip(from).take(PAGE) {
+            let d: TantivyDocument = l.searcher.doc(h.at)?;
+            let body = text(&d, f.text);
+            let mut hit = json!({
+                "path": text(&d, f.path),
+                "name": text(&d, f.name),
+                "kind": h.kind,
+                "time": h.time,
+                "size": number(&d, f.size),
+                "count": h.count,
+                "why": text(&d, f.why),
+            });
+            if let Some(p) = h.place {
+                let (pieces, at) = snippet(&plan, body, p - NAMES);
+                hit["snippet"] = pieces;
+                if h.kind == crate::files::Kind::Pdf as u64 {
+                    hit["page"] = json!(1 + body[..at].matches('\u{c}').count())
+                }
+            }
+            hits.push(hit)
+        }
+        Ok(json!({
+            "hits": hits,
+            "total": l.found.hits.len(),
+            "kinds": l.found.kinds,
+            "from": from,
+            "begins": l.begins,
+            "took": l.took,
+        }))
+    }
+    /// The text of a document with the places that were found in it, or a part
+    /// of a long one around place number `hit`.
+    fn text(&self, msg: &Value) -> Result<Value> {
+        let f = &self.store.fields;
+        let d = self.store.document(msg["path"].as_str().unwrap_or(""))?;
+        let body = text(&d, f.text);
+        let mut plan = Plan::new(msg);
+        if let (true, Some(w)) = (msg["begins"] == true, plan.words.last_mut()) {
+            w.begins = true
+        }
+        let marks = marks(&plan, body);
+        let hit = (msg["hit"].as_u64().unwrap_or(0) as usize).min(marks.len().saturating_sub(1));
+        let (mut a, mut b) = (0, body.len());
+        if body.len() > SHOWN * 2 {
+            let at = marks.get(hit).map_or(0, |m| m.0);
+            a = edge(body, at.saturating_sub(SHOWN));
+            b = edge(body, (at + SHOWN).min(body.len()));
+        }
+        let first = marks.partition_point(|m| m.0 < a);
+        let within = &marks[first..marks.partition_point(|m| m.1 <= b).max(first)];
+        Ok(json!({
+            "name": text(&d, f.name),
+            "why": text(&d, f.why),
+            "pieces": cut(body, a, b, within),
+            "first": first,
+            "total": marks.len(),
+            "hit": hit,
+            "page": 1 + body[..a].matches('\u{c}').count(),
+            "before": a > 0,
+            "after": b < body.len(),
+        }))
+    }
+}
+fn folders(settings: &Value) -> Vec<PathBuf> {
+    settings["folders"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).map(Into::into).collect())
+        .unwrap_or_default()
+}
+fn text(d: &TantivyDocument, f: tantivy::schema::Field) -> &str {
+    d.get_first(f).and_then(|v| v.as_str()).unwrap_or("")
+}
+fn number(d: &TantivyDocument, f: tantivy::schema::Field) -> u64 {
+    d.get_first(f).and_then(|v| v.as_u64()).unwrap_or(0)
+}
+fn order(found: &mut Found, s: &Searcher, by: &str) -> Result<()> {
+    let hits = &mut found.hits;
+    match by {
+        "new" => hits.sort_by_key(|h| (std::cmp::Reverse(h.time), h.at)),
+        "old" => hits.sort_by_key(|h| (h.time, h.at)),
+        "name" => {
+            // The names of one part of the index are read in their order there,
+            // which is much faster than one by one.
+            let mut parts: Vec<Vec<(u64, Hit)>> = vec![];
+            let mut columns = vec![];
+            for r in s.segment_readers() {
+                columns.push(r.fast_fields().str("path")?.ok_or("האינדקס פגום")?);
+                parts.push(vec![])
+            }
+            for h in hits.drain(..) {
+                let n = h.at.segment_ord as usize;
+                let ord = columns[n].term_ords(h.at.doc_id).next().unwrap_or(0);
+                parts[n].push((ord, h))
+            }
+            let mut names = vec![];
+            for (mut part, c) in parts.into_iter().zip(columns) {
+                part.sort_by_key(|x| x.0);
+                let mut paths = vec![];
+                let ords: Vec<u64> = part.iter().map(|x| x.0).collect();
+                c.dictionary()
+                    .sorted_ords_to_term_cb(ords.into_iter(), |b| {
+                        let path = String::from_utf8_lossy(b).into_owned();
+                        let name = Path::new(&path)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_lowercase());
+                        paths.push((name, path));
+                        Ok(())
+                    })?;
+                if paths.len() != part.len() {
+                    return Err("האינדקס פגום".into());
+                }
+                names.extend(paths.into_iter().zip(part.into_iter().map(|x| x.1)))
+            }
+            names.sort_by(|a, b| a.0.cmp(&b.0));
+            hits.extend(names.into_iter().map(|x| x.1))
+        }
+        _ => hits.sort_by(|a, b| {
+            b.score
+                .total_cmp(&a.score)
+                .then(b.time.cmp(&a.time))
+                .then(a.at.cmp(&b.at))
+        }),
+    }
+    Ok(())
+}
+/// The nearest place at which a letter begins.
+fn edge(s: &str, mut i: usize) -> usize {
+    while !s.is_char_boundary(i) {
+        i -= 1
+    }
+    i
+}
+/// The places in a text that answer a plan, in bytes. Words that stand one
+/// after the other are one place.
+fn marks(plan: &Plan, body: &str) -> Vec<(usize, usize)> {
+    let mut plan = plan.clone();
+    // Found by the name together with the text: the words that are here are marked.
+    let places = index::places(&plan, body);
+    let missing = places.iter().any(Vec::is_empty);
+    let met = if missing {
+        let some: Vec<bool> = places.iter().map(|p| !p.is_empty()).collect();
+        let mut i = 0;
+        plan.words.retain(|_| {
+            i += 1;
+            some[i - 1]
+        });
+        Some(places)
+    } else {
+        plan.meet(places)
+    };
+    let mut at: Vec<u32> = met.into_iter().flatten().flatten().map(|p| p.0).collect();
+    at.sort_unstable();
+    at.dedup();
+    let mut next = at.into_iter().peekable();
+    let mut out: Vec<(usize, usize)> = vec![];
+    let mut before = None;
+    for (p, t) in (NAMES..).zip(hebrew::tokens(body)) {
+        let Some(want) = next.peek() else { break };
+        if *want == p {
+            next.next();
+            match out.last_mut() {
+                Some(m) if before.is_some_and(|b: u32| b + 1 == p) => m.1 = t.end,
+                _ => out.push((t.start, t.end)),
+            }
+            before = Some(p)
+        }
+    }
+    out
+}
+/// A part of a text as pieces, marked and not marked, by turns: the first is
+/// not marked, and may be empty.
+fn cut(body: &str, a: usize, b: usize, marks: &[(usize, usize)]) -> Value {
+    let mut out = vec![];
+    let mut at = a;
+    for (x, y) in marks {
+        out.push(&body[at..*x]);
+        out.push(&body[*x..*y]);
+        at = *y
+    }
+    out.push(&body[at..b]);
+    json!(out)
+}
+/// A few lines around a word, by its number in the text, and where they begin.
+fn snippet(plan: &Plan, body: &str, place: u32) -> (Value, usize) {
+    let Some(t) = hebrew::tokens(body).nth(place as usize) else {
+        return (json!([""]), 0);
+    };
+    let space = |c: char| c.is_whitespace();
+    let mut a = edge(body, t.start.saturating_sub(140));
+    if a > 0 {
+        a += body[a..t.start].find(space).unwrap_or(0)
+    }
+    let mut b = edge(body, (t.end + 420).min(body.len()));
+    if b < body.len() {
+        b = t.end + body[t.end..b].rfind(space).unwrap_or(b - t.end)
+    }
+    let part = &body[a..b];
+    (cut(part, 0, part.len(), &marks(plan, part)), t.start)
+}

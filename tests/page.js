@@ -1,0 +1,125 @@
+// The page in Chromium, with the real engine behind it (itur --ipc).
+// node tests/page.js [path of itur] [folder for pictures]
+const { chromium } = require("playwright");
+const { spawn } = require("child_process");
+const fs = require("fs"), os = require("os"), path = require("path"), assert = require("assert");
+const exe = path.resolve(process.argv[2] || "target/debug/itur" + (process.platform === "win32" ? ".exe" : ""));
+const pictures = process.argv[3];
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "itur-page-"));
+const docs = path.join(dir, "docs");
+fs.mkdirSync(docs);
+const put = (n, t) => fs.writeFileSync(path.join(docs, n), t);
+put("הלכות שבת.txt", "דיני הדלקת נרות. השולחן ערוך, והנרות דולקים.\n" + "שורה נוספת בטקסט.\n".repeat(80) + "ועוד על השולחן ועל הנרות.\n");
+put("שולחן קטן.txt", "רשימת רהיטים: שולחן, כיסא וארון.");
+put("מכתב.html", "<p>שלחן ישן <b>למכירה</b></p><script>window.bad=1</script>");
+put("קוד.md", "# כותרת\n<img src=x onerror='window.bad=1'> &lt;img src=x onerror='window.bad=1'&gt; נרות");
+fs.copyFileSync(path.join(__dirname, "data/pdf/scanned.pdf"), path.join(docs, "סריקה.pdf"));
+for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `מסמך ${i} עם אבטיח`);
+
+(async () => {
+  const child = spawn(exe, ["--ipc"], { env: { ...process.env, ITUR_DATA: path.join(dir, "data") }, stdio: ["pipe", "pipe", "inherit"] });
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1180, height: 760 }, deviceScaleFactor: 2 });
+  const errors = [], outside = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  let rest = "";
+  child.stdout.setEncoding("utf8").on("data", (d) => {
+    const lines = (rest + d).split("\n");
+    rest = lines.pop();
+    for (const l of lines) page.evaluate((v) => window.receive(v), JSON.parse(l)).catch(() => {});
+  });
+  await page.exposeFunction("toEngine", (s) => {
+    const m = JSON.parse(s);
+    if (m.op === "pick") Object.assign(m, { op: "add", path: docs });
+    if (m.op === "open" || m.op === "show") outside.push(m);
+    child.stdin.write(JSON.stringify(m) + "\n");
+  });
+  await page.addInitScript(() => (window.ipc = { postMessage: (s) => window.toEngine(s) }));
+  const html = path.join(dir, "page.html");
+  fs.copyFileSync(path.join(__dirname, "../src/page.html"), html);
+  await page.goto("file://" + html);
+  const names = () => page.locator(".hit .name").allTextContents();
+  const list = async (want, why) => {
+    const until = Date.now() + 8000;
+    let got;
+    do got = await names();
+    while (JSON.stringify(got) !== JSON.stringify(want) && Date.now() < until && !(await page.waitForTimeout(40)));
+    assert.deepStrictEqual(got, want, why);
+  };
+  const shot = (n) => pictures && page.screenshot({ path: path.join(pictures, n + ".png") });
+  try {
+    await page.getByRole("button", { name: "בחירת תיקייה" }).click();
+    await page.getByText("50 מסמכים באינדקס").waitFor();
+    await page.locator("#q").fill("שולחן");
+    await list(["שולחן קטן.txt", "הלכות שבת.txt"], "prefixes are on at first");
+    await page.getByText("כתיב מלא וחסר").first().click();
+    await page.locator(".hit", { hasText: "מכתב.html" }).waitFor();
+    assert.equal((await names()).length, 3, "spelling adds, and takes nothing away");
+    assert.equal((await names())[0], "שולחן קטן.txt", "the word itself is first");
+    await page.getByText("כתיב מלא וחסר").first().click();
+    await list(["שולחן קטן.txt", "הלכות שבת.txt"], "and off again");
+    await page.keyboard.press("Tab");
+    await page.locator("#q").focus();
+    await page.keyboard.press("ArrowDown");
+    await page.waitForFunction(() => document.getElementById("title").textContent === "הלכות שבת.txt");
+    assert.equal(await page.locator("#which").textContent(), "1 מתוך 2");
+    await page.keyboard.press("F3");
+    assert.equal(await page.locator("#which").textContent(), "2 מתוך 2");
+    assert.equal(await page.locator("mark.now").textContent(), "השולחן");
+    assert(await page.locator("#text").evaluate((t) => t.scrollTop > 200), "the place is in view");
+    await shot("search");
+    await page.keyboard.press("Control+Enter");
+    await page.waitForFunction(() => document.getElementById("told").textContent.length > 0);
+    assert.equal(outside[0].op + path.basename(outside[0].path), "openהלכות שבת.txt");
+    await page.locator("#how").selectOption("phrase");
+    await page.locator("#q").fill("שולחן ערוך");
+    await list(["הלכות שבת.txt"], "a phrase");
+    await page.locator("#how").selectOption("near");
+    assert(await page.locator("#gapbox").isVisible());
+    await page.locator("#how").selectOption("all");
+    await page.locator("#q").fill("נרות");
+    await page.locator("#kind").selectOption("2");
+    await page.locator(".hit", { hasText: "קוד.md" }).click();
+    await page.waitForFunction(() => document.getElementById("title").textContent === "קוד.md");
+    assert.equal(await page.evaluate(() => window.bad), undefined, "nothing in a document is run");
+    await page.locator("#kind").selectOption("");
+    await page.locator("#q").fill("אבטיח");
+    await page.locator("#sort").selectOption("name");
+    await page.waitForFunction(() => document.querySelectorAll(".hit").length === 30);
+    await page.locator("#hits").evaluate((h) => (h.scrollTop = h.scrollHeight));
+    await page.waitForFunction(() => document.querySelectorAll(".hit").length === 45);
+    assert.equal(new Set(await names()).size, 45, "each result once");
+    await page.locator("#q").fill("אין כזה דבר כלל");
+    await page.getByText("לא נמצאו מסמכים").waitFor();
+    await page.locator("#folders").click();
+    await page.getByText("סריקה בלי טקסט").waitFor();
+    await shot("folders");
+    await page.keyboard.press("Escape");
+    await page.locator("#spelling").check();
+    await page.locator("#settings").click();
+    await page.locator("#theme").selectOption("dark");
+    await shot("settings");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(200);
+    await page.reload();
+    await page.waitForFunction(() => document.documentElement.classList.contains("dark"));
+    assert(await page.locator("#spelling").isChecked(), "the choices are kept");
+    await page.locator("#sort").selectOption("best");
+    await page.locator("#q").fill("נרות");
+    await page.waitForFunction(() => document.querySelectorAll(".hit").length === 2);
+    await shot("dark");
+    await page.locator("#q").fill("");
+    await page.getByText("אפשר להתחיל להקליד").waitFor();
+    assert.deepStrictEqual(errors, []);
+    console.log("page: ok");
+  } catch (e) {
+    await shot("failure");
+    console.error(e, errors);
+    process.exitCode = 1;
+  } finally {
+    await browser.close();
+    child.stdin.end();
+    await new Promise((r) => child.on("exit", r));
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+})();

@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>איתור</title>
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--ink:#1d2733;--dim:#5d6b7a;--line:#d9dee5;--main:#17507e;--soft:#e4eef7;--mark:#ffe08a;--now:#ffb347;--bad:#a33a2a;--size:16px;color-scheme:light}
+:root.dark{--bg:#171b20;--card:#20262d;--ink:#e4e9ee;--dim:#9aa7b4;--line:#353e48;--main:#7fb8e6;--soft:#28384a;--mark:#6b5312;--now:#a8650d;--bad:#ef9484;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",Arial,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:5px 12px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--main)}
+button:disabled{opacity:.45;cursor:default}
+button.main{background:var(--main);border-color:var(--main);color:var(--card)}
+:focus-visible{outline:2px solid var(--main);outline-offset:1px}
+select,input[type=number]{background:var(--card);border:1px solid var(--line);border-radius:7px;padding:4px 7px}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 16px 10px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#q{flex:1;min-width:200px;font-size:19px;padding:8px 14px;background:var(--bg);border:1px solid var(--line);border-radius:9px}
+#options{margin-top:9px;color:var(--dim);font-size:14px;gap:8px 16px}
+#options label{display:flex;align-items:center;gap:5px;cursor:pointer}
+#folder{max-width:230px}
+main{flex:1;display:flex;min-height:0}
+#side{width:44%;min-width:290px;display:flex;flex-direction:column;border-inline-end:1px solid var(--line)}
+#told{padding:7px 16px;color:var(--dim);font-size:14px;border-bottom:1px solid var(--line)}
+#hits{flex:1;overflow:auto;padding:8px}
+.hit{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 13px;margin-bottom:7px;cursor:pointer}
+.hit:hover{border-color:var(--main)}
+.hit[aria-selected=true]{border-color:var(--main);background:var(--soft)}
+.name{font-weight:600;color:var(--main);overflow-wrap:anywhere}
+.about{color:var(--dim);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.snip{margin-top:4px;font-size:14.5px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;unicode-bidi:plaintext;overflow-wrap:anywhere}
+mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
+mark.now{background:var(--now)}
+#view{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--card)}
+#bar{padding:8px 16px;border-bottom:1px solid var(--line)}
+#title{font-weight:600;flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#text{flex:1;overflow:auto;padding:18px 26px;font-size:var(--size);line-height:1.75;white-space:pre-wrap;unicode-bidi:plaintext;text-align:start;overflow-wrap:anywhere}
+.page{display:block;margin:16px 0;border-top:1px dashed var(--line);color:var(--dim);font-size:13px;user-select:none}
+.empty{color:var(--dim);text-align:center;padding:44px 24px;white-space:normal}
+.empty button{margin-top:14px}
+footer{display:flex;gap:14px;padding:5px 16px;border-top:1px solid var(--line);background:var(--card);color:var(--dim);font-size:13px}
+#now{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bad{color:var(--bad)}
+dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);width:min(640px,92vw);max-height:86vh;padding:20px 24px}
+dialog::backdrop{background:#0006}
+dialog h2{margin:0 0 6px;font-size:19px}
+dialog h3{margin:18px 0 4px;font-size:16px}
+dialog p{margin:4px 0 8px;color:var(--dim);font-size:14px}
+.item{display:flex;gap:10px;align-items:center;border-top:1px solid var(--line);padding:7px 0}
+.item span{flex:1;overflow-wrap:anywhere}
+#bads{max-height:220px;overflow:auto;font-size:14px}
+kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;font-size:13px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+<div class="row">
+<input id="q" type="text" list="recent" placeholder="מה לחפש?" aria-label="חיפוש" autocomplete="off" autofocus>
+<datalist id="recent"></datalist>
+<button id="folders">תיקיות</button>
+<button id="settings">הגדרות</button>
+</div>
+<div class="row" id="options">
+<select id="how" aria-label="איך המילים עומדות"><option value="all">כל המילים</option><option value="near">קרובות זו לזו</option><option value="phrase">ביטוי מדויק</option></select>
+<label id="gapbox" hidden>עד <input id="gap" type="number" min="0" max="200" value="5" style="width:64px"> מילים ביניהן</label>
+<label id="orderbox" hidden><input id="ordered" type="checkbox">לפי הסדר</label>
+<label title="שולחן, וגם: והשולחן, בשולחן"><input id="prefix" type="checkbox" checked>אותיות שימוש</label>
+<label title="שולחן, וגם: שלחן"><input id="spelling" type="checkbox">כתיב מלא וחסר</label>
+<label><input id="names" type="checkbox">רק בשם הקובץ</label>
+<select id="kind" aria-label="סוג הקובץ"></select>
+<select id="folder" aria-label="תיקייה"></select>
+<select id="since" aria-label="תאריך"><option value="0">כל התאריכים</option><option value="7">בשבוע האחרון</option><option value="31">בחודש האחרון</option><option value="366">בשנה האחרונה</option></select>
+<select id="sort" aria-label="סדר התוצאות"><option value="best">המתאימים ביותר</option><option value="new">מהחדש לישן</option><option value="old">מהישן לחדש</option><option value="name">לפי שם</option></select>
+</div>
+</header>
+<main>
+<section id="side"><div id="told" role="status"></div><div id="hits" role="listbox" aria-label="תוצאות" tabindex="0"></div></section>
+<section id="view">
+<div class="row" id="bar" hidden>
+<div id="title"></div><span id="which"></span>
+<button id="prev" title="Shift+F3">הקודם</button><button id="next" title="F3">הבא</button>
+<button id="open" class="main" title="Ctrl+Enter">פתיחה</button><button id="show">הצגה בתיקייה</button>
+</div>
+<div id="text" tabindex="0"><div class="empty">בחירת תוצאה תציג כאן את המסמך</div></div>
+</section>
+</main>
+<footer><span id="now"></span><span id="count"></span></footer>
+
+<dialog id="foldersbox"><h2>תיקיות</h2><p>איתור מחפשת בתיקיות האלה ובכל מה שבתוכן. המסמכים נקראים בלבד ואינם משתנים.</p>
+<div id="list"></div>
+<div class="row" style="margin-top:12px"><button id="pick" class="main">הוספת תיקייה</button><button id="refresh">בדיקת שינויים עכשיו</button></div>
+<p id="folderbad" class="bad" role="alert"></p>
+<div id="badsbox" hidden><h3>קבצים שהטקסט שלהם לא נקרא</h3><p id="badstold"></p><div id="bads"></div></div>
+<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="close">סגירה</button></div></dialog>
+
+<dialog id="settingsbox"><h2>הגדרות</h2>
+<div class="item"><span>צבעים</span><select id="theme" aria-label="צבעים"><option value="">כמו ב־Windows</option><option value="light">בהיר</option><option value="dark">כהה</option></select></div>
+<div class="item"><span>גודל הטקסט במסמך</span><input id="size" aria-label="גודל הטקסט במסמך" type="number" min="11" max="36" style="width:70px"></div>
+<div class="item"><span>שמירת חיפושים אחרונים</span><input id="keeprecent" aria-label="שמירת חיפושים אחרונים" type="checkbox"></div>
+<div class="item"><span>בניית האינדקס מחדש. המסמכים אינם משתנים</span><button id="anew">בנייה מחדש</button></div>
+<h3>איך מחפשים</h3>
+<p><b>"אמר רבא"</b> במירכאות: המילים צמודות וכפי שנכתבו.<br><b>-מילה</b> עם מינוס לפניה: רק מסמכים שאינה בהם.<br><b>ספר*</b> עם כוכבית: כל מילה שמתחילה כך. אפשר גם <b>*ספר</b> וגם <b>ס*ר</b>.</p>
+<p><kbd>↑</kbd> <kbd>↓</kbd> מעבר בין התוצאות, <kbd>F3</kbd> למקום הבא במסמך, <kbd>Ctrl+Enter</kbd> לפתיחת המסמך, <kbd>Ctrl+F</kbd> לשורת החיפוש.</p>
+<p>האינדקס כולל עותק של הטקסט מהמסמכים. הוא נשמר במחשב הזה בלבד, בתיקייה <span dir="ltr">%LOCALAPPDATA%\Itur</span>. הסרת תיקייה מהרשימה מוציאה את המסמכים שלה מהחיפוש.</p>
+<p id="version"></p>
+<div class="row" style="justify-content:flex-end"><button class="close">סגירה</button></div></dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const KINDS = ["Word", "PDF", "טקסט", "דף אינטרנט", "ספר EPUB"];
+const TICKS = ["prefix", "spelling", "names", "ordered"], CHOICES = ["how", "gap", "sort"];
+let seq = 0, state = null, prefs = {}, hits = [], total = 0, picked = -1, asked = null, begins = false, shown = null, wasBusy = false;
+const waiting = new Map();
+function ask(op, more = {}) {
+  return new Promise((done) => {
+    waiting.set(++seq, done);
+    window.ipc.postMessage(JSON.stringify({ ...more, op, seq }));
+  });
+}
+window.receive = (v) => {
+  waiting.get(v.seq)?.(v);
+  waiting.delete(v.seq);
+};
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+const count = (n, one, many) => (n === 1 ? one : `${n.toLocaleString("he")} ${many}`);
+
+// Searching
+function query() {
+  const v = { q: $("q").value.trim(), kinds: $("kind").value === "" ? [] : [+$("kind").value], folder: $("folder").value };
+  for (const k of TICKS) v[k] = $(k).checked;
+  v.how = $("how").value;
+  v.gap = Math.max(0, Math.min(200, +$("gap").value || 0));
+  v.sort = $("sort").value;
+  // The beginning of a day, so that the same question stays the same.
+  const days = +$("since").value;
+  v.since = days ? new Date(new Date().setHours(0, 0, 0, 0)).getTime() - days * 864e5 : 0;
+  return v;
+}
+let timer = 0, turn = 0;
+function soon(ms = 110) {
+  clearTimeout(timer);
+  timer = setTimeout(search, ms);
+}
+async function search(keep) {
+  clearTimeout(timer);
+  const mine = ++turn, q = query();
+  if (!q.q) {
+    asked = null;
+    hits = [];
+    total = 0;
+    $("told").textContent = "";
+    $("hits").replaceChildren();
+    look(-1);
+    kinds();
+    return start();
+  }
+  const r = await ask("search", q);
+  if (mine !== turn || r.old) return;
+  if (r.error) {
+    $("told").textContent = r.error;
+    return;
+  }
+  const before = keep === true ? hits[picked]?.path : null;
+  asked = q;
+  hits = r.hits;
+  total = r.total;
+  begins = r.begins;
+  kinds(r.kinds);
+  $("told").textContent = total
+    ? count(total, "מסמך אחד", "מסמכים") + (begins ? ". המילה לא נמצאה כמו שהיא, ולכן מוצגות מילים שמתחילות בה" : "") + ` (${(r.took / 1000).toFixed(2)} שנ׳)`
+    : "לא נמצאו מסמכים";
+  $("hits").replaceChildren(...hits.map(card));
+  if (!total) $("hits").append(el("div", "empty", advice(q, r)));
+  more();
+  if (before) {
+    const i = hits.findIndex((h) => h.path === before);
+    if (i >= 0) return look(i, true);
+  }
+  $("hits").scrollTop = 0;
+  look(hits.length ? 0 : -1);
+}
+function advice(q, r) {
+  if (state?.busy) return "הקבצים עדיין נקראים. ייתכן שהתוצאות יגיעו בהמשך";
+  if (r.kinds.some((n) => n)) return "יש תוצאות בסוגי קבצים אחרים";
+  if (!q.spelling) return "אפשר לנסות עם ״כתיב מלא וחסר״";
+  return "אפשר לנסות פחות מילים, או מילה עם כוכבית בסופה";
+}
+function pieces(list, into, each) {
+  list.forEach((t, i) => {
+    if (i % 2 === 0) return each ? each(t) : into.append(t);
+    into.append(el("mark", "", t));
+  });
+  return into;
+}
+function card(h, i) {
+  const c = el("div", "hit");
+  c.setAttribute("role", "option");
+  c.setAttribute("aria-selected", "false");
+  c.append(el("div", "name", h.name));
+  const about = [KINDS[h.kind], new Date(h.time).toLocaleDateString("he-IL")];
+  if (h.page) about.push(`עמוד ${h.page}`);
+  if (h.count > 1) about.push(`${h.count.toLocaleString("he")} מופעים`);
+  const where = h.path.slice(0, -h.name.length - 1);
+  about.push(`\u2068${where}\u2069`);
+  const a = el("div", "about", about.join(" · "));
+  a.title = h.path;
+  c.append(a);
+  if (h.snippet) c.append(pieces(h.snippet.map((s) => s.replace(/\s+/g, " ")), el("div", "snip")));
+  else if (h.why) c.append(el("div", "about", h.why));
+  c.onclick = () => look(i);
+  c.ondblclick = () => outside("open");
+  return c;
+}
+let loading = false;
+function more() {
+  $("more")?.remove();
+  if (hits.length >= total) return;
+  const b = el("button", "", "תוצאות נוספות");
+  b.id = "more";
+  b.onclick = async () => {
+    if (loading || !asked) return;
+    loading = true;
+    const mine = turn, r = await ask("search", { ...asked, from: hits.length });
+    loading = false;
+    if (mine !== turn || !r.hits) return;
+    const from = hits.length;
+    hits.push(...r.hits);
+    b.remove();
+    $("hits").append(...r.hits.map((h, i) => card(h, from + i)));
+    more();
+  };
+  $("hits").append(b);
+}
+$("hits").onscroll = () => {
+  const h = $("hits");
+  if (h.scrollTop + h.clientHeight > h.scrollHeight - 300) $("more")?.click();
+};
+function kinds(n) {
+  const was = $("kind").value;
+  $("kind").replaceChildren(new Option("כל הסוגים", ""), ...KINDS.map((k, i) => new Option(n ? `${k} (${n[i]})` : k, i)));
+  $("kind").value = was;
+}
+
+// The document
+let looking = 0;
+async function look(i, still) {
+  $("hits").querySelectorAll(".hit").forEach((c, k) => c.setAttribute("aria-selected", String(k === i)));
+  const same = still && shown && hits[i]?.path === shown.path;
+  picked = i;
+  if (same) return;
+  const mine = ++looking;
+  if (i < 0) {
+    shown = null;
+    $("bar").hidden = true;
+    $("text").replaceChildren(el("div", "empty", "בחירת תוצאה תציג כאן את המסמך"));
+    return;
+  }
+  $("hits").querySelectorAll(".hit")[i].scrollIntoView({ block: "nearest" });
+  await load(hits[i].path, 0, mine);
+}
+async function load(path, hit, mine) {
+  const r = await ask("text", { ...asked, path, hit, begins });
+  if (mine !== looking) return;
+  const text = $("text");
+  if (r.error) {
+    shown = null;
+    $("bar").hidden = true;
+    return text.replaceChildren(el("div", "empty", r.error));
+  }
+  shown = { path, ...r };
+  $("bar").hidden = false;
+  $("title").textContent = r.name;
+  $("title").title = path;
+  const all = document.createDocumentFragment();
+  let page = r.page;
+  const paged = r.page > 1 || r.pieces.some((t) => t.includes("\f"));
+  const sign = () => all.append(el("span", "page", `עמוד ${page}`));
+  if (paged) sign();
+  if (r.before) all.append(el("span", "page", "כאן מוצג חלק מהמסמך"));
+  pieces(r.pieces, all, (t) =>
+    t.split("\f").forEach((p, i) => {
+      if (i) {
+        page++;
+        sign();
+      }
+      all.append(p);
+    }),
+  );
+  if (r.after) all.append(el("span", "page", "המשך המסמך אינו מוצג כאן. אפשר לפתוח אותו"));
+  text.replaceChildren(all);
+  if (r.why) text.replaceChildren(el("div", "empty", r.why));
+  text.scrollTop = 0;
+  stand(r.hit);
+}
+function stand(n) {
+  const marks = $("text").querySelectorAll("mark");
+  marks.forEach((m) => m.classList.remove("now"));
+  const m = marks[n - shown.first];
+  shown.hit = n;
+  $("which").textContent = shown.total ? `${(n + 1).toLocaleString("he")} מתוך ${shown.total.toLocaleString("he")}` : "";
+  $("prev").disabled = $("next").disabled = shown.total < 2;
+  if (m) {
+    m.classList.add("now");
+    m.scrollIntoView({ block: "center" });
+  }
+}
+function step(by) {
+  if (!shown || shown.total < 2) return;
+  const n = (shown.hit + by + shown.total) % shown.total;
+  if ($("text").querySelectorAll("mark")[n - shown.first]) stand(n);
+  else load(shown.path, n, ++looking);
+}
+async function outside(op) {
+  if (!shown) return;
+  remember();
+  const r = await ask(op, { path: shown.path });
+  if (r.error) $("told").textContent = r.error;
+}
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("open").onclick = () => outside("open");
+$("show").onclick = () => outside("show");
+
+// Preferences
+function save() {
+  prefs.find = Object.fromEntries([...TICKS.map((k) => [k, $(k).checked]), ...CHOICES.map((k) => [k, $(k).value])]);
+  ask("prefs", { prefs });
+}
+function remember() {
+  const q = $("q").value.trim();
+  if (!q || prefs.recent === false) return;
+  prefs.recent = [q, ...(prefs.recent || []).filter((x) => x !== q)].slice(0, 20);
+  recent();
+  save();
+}
+function recent() {
+  $("recent").replaceChildren(...(prefs.recent || []).map((q) => new Option(q)));
+}
+const night = matchMedia("(prefers-color-scheme: dark)");
+function paint() {
+  document.documentElement.classList.toggle("dark", prefs.theme ? prefs.theme === "dark" : night.matches);
+  document.documentElement.style.setProperty("--size", `${prefs.size || 16}px`);
+}
+night.onchange = paint;
+function near() {
+  $("gapbox").hidden = $("orderbox").hidden = $("how").value !== "near";
+}
+for (const k of [...TICKS, ...CHOICES])
+  $(k).addEventListener("change", () => {
+    near();
+    save();
+    search();
+  });
+for (const k of ["kind", "folder", "since"]) $(k).onchange = search;
+$("q").oninput = () => soon();
+$("q").onchange = remember;
+$("theme").onchange = () => {
+  prefs.theme = $("theme").value;
+  paint();
+  save();
+};
+$("size").onchange = () => {
+  prefs.size = Math.max(11, Math.min(36, +$("size").value || 16));
+  $("size").value = prefs.size;
+  paint();
+  save();
+};
+$("keeprecent").onchange = () => {
+  prefs.recent = $("keeprecent").checked ? [] : false;
+  recent();
+  save();
+};
+$("anew").onclick = async () => {
+  if (!confirm("לבנות את האינדקס מחדש? עד שהקריאה תסתיים יימצאו רק חלק מהמסמכים.")) return;
+  $("settingsbox").close();
+  told(await ask("anew"));
+};
+$("settings").onclick = () => {
+  $("theme").value = prefs.theme || "";
+  $("size").value = prefs.size || 16;
+  $("keeprecent").checked = prefs.recent !== false;
+  $("version").textContent = `איתור ${state?.version || ""}, גרסה לניסיון לפני הפצה`;
+  $("settingsbox").showModal();
+};
+document.querySelectorAll(".close").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+
+// Folders and the state of the index
+async function pick() {
+  const r = await ask("pick");
+  if (r.cancel) return;
+  $("folderbad").textContent = r.error || "";
+  if (!r.error) told(r);
+  else if (!$("foldersbox").open) $("foldersbox").showModal();
+}
+$("pick").onclick = pick;
+$("refresh").onclick = async () => told(await ask("refresh"));
+$("folders").onclick = () => {
+  $("folderbad").textContent = "";
+  $("foldersbox").showModal();
+  problems();
+};
+async function problems() {
+  const r = await ask("problems");
+  $("badsbox").hidden = !r.total;
+  if (!r.total) return;
+  $("badstold").textContent = `${count(r.total, "קובץ אחד", "קבצים")}. אפשר למצוא אותם לפי השם.` + (r.total > r.list.length ? ` מוצגים ${r.list.length} הראשונים.` : "");
+  $("bads").replaceChildren(
+    ...r.list.map((b) => {
+      const e = el("div", "item");
+      const s = el("span", "", b.name);
+      s.title = b.path;
+      e.append(s, el("span", "about", b.why));
+      return e;
+    }),
+  );
+}
+let drawn = "";
+function told(s) {
+  if (s.error) {
+    $("now").textContent = s.error;
+    return;
+  }
+  const first = !state;
+  state = s;
+  if (first) {
+    prefs = s.prefs || {};
+    for (const k of TICKS) if (prefs.find && k in prefs.find) $(k).checked = prefs.find[k];
+    for (const k of CHOICES) if (prefs.find?.[k]) $(k).value = prefs.find[k];
+    near();
+    paint();
+    recent();
+  }
+  $("count").textContent = count(s.documents, "מסמך אחד באינדקס", "מסמכים באינדקס");
+  $("now").classList.toggle("bad", !!s.problem);
+  $("now").textContent = s.problem || (s.total ? `נקראו ${s.done.toLocaleString("he")} מתוך ${s.total.toLocaleString("he")}: ${s.now}` : s.busy ? "בודקת מה השתנה" : s.missing.length ? "תיקייה אחת או יותר אינה נגישה כרגע" : "האינדקס מעודכן");
+  const now = JSON.stringify([s.folders, s.missing]);
+  if (now !== drawn) {
+    drawn = now;
+    const was = $("folder").value;
+    $("folder").replaceChildren(new Option("כל התיקיות", ""), ...s.folders.map((f) => new Option(f.split(/[\\/]/).pop() || f, f)));
+    $("folder").value = s.folders.includes(was) ? was : "";
+    $("list").replaceChildren(
+      ...s.folders.map((f) => {
+        const e = el("div", "item"), t = el("span", "", f), b = el("button", "", "הסרה");
+        t.dir = "ltr";
+        t.style.textAlign = "right";
+        b.title = "הקבצים עצמם אינם נמחקים";
+        b.onclick = async () => told(await ask("remove", { path: f }));
+        e.append(t);
+        if (s.missing.includes(f)) e.append(el("div", "bad", "לא נגישה כרגע"));
+        e.append(b);
+        return e;
+      }),
+    );
+  }
+  // What was read meanwhile is added to the list, unless more of it was opened.
+  if (wasBusy && !s.busy) {
+    if (asked && hits.length <= 30) search(true);
+    if ($("foldersbox").open) problems();
+  }
+  wasBusy = s.busy;
+  start();
+}
+function start() {
+  if ($("q").value.trim() || asked) return;
+  const none = state && !state.folders.length;
+  const e = el("div", "empty", none ? "כדי להתחיל, יש לבחור תיקייה של מסמכים. איתור תקרא אותה ותעקוב אחרי השינויים בה." : "אפשר להתחיל להקליד");
+  if (none) {
+    const b = el("button", "main", "בחירת תיקייה");
+    b.onclick = pick;
+    e.append(el("br"), b);
+  }
+  $("hits").replaceChildren(e);
+}
+async function watch() {
+  told(await ask("state"));
+  setTimeout(watch, state?.busy ? 500 : 3000);
+}
+
+document.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const inQuery = e.target === $("q");
+  if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (inQuery || $("hits").contains(e.target)) && hits.length) {
+    e.preventDefault();
+    look(Math.max(0, Math.min(hits.length - 1, picked + (e.key === "ArrowDown" ? 1 : -1))));
+  } else if (e.key === "F3") {
+    e.preventDefault();
+    step(e.shiftKey ? -1 : 1);
+  } else if (e.key === "Enter" && e.ctrlKey) {
+    e.preventDefault();
+    outside("open");
+  } else if (e.key === "Enter" && inQuery) {
+    search();
+  } else if (e.ctrlKey && e.code === "KeyF") {
+    e.preventDefault();
+    $("q").select();
+  } else if (e.key === "F5" || (e.ctrlKey && e.code === "KeyR")) {
+    // The page is not loaded again from within the window.
+    e.preventDefault();
+  }
+});
+kinds();
+paint();
+watch();
+</script>
+</body>
+</html>
