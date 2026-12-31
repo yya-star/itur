@@ -341,3 +341,62 @@ fn forms_mistakes_and_a_list() {
         json!([p.docs().join("2.txt"), p.docs().join("3.txt")])
     );
 }
+#[test]
+fn acronyms_both_ways() {
+    let p = Place::new("acronyms");
+    p.write("1.txt", "כתב השו\"ע בהלכות שבת");
+    p.write("2.txt", "כתב השולחן ערוך בהלכות שבת");
+    p.write("3.txt", "ערוך על השולחן");
+    let e = begin(&p);
+    let find = |q: &str| {
+        let mut n = names(&e, json!({"q":q,"prefix":true,"acronyms":true}));
+        n.sort();
+        n
+    };
+    assert_eq!(find("שו\"ע"), ["1.txt", "2.txt"]);
+    assert_eq!(find("שבת -שו\"ע"), Vec::<String>::new());
+    assert_eq!(find("שולחן ערוך"), ["1.txt", "2.txt", "3.txt"]);
+    let r = ask(
+        &e,
+        json!({"op":"search","q":"שולחן ערוך","prefix":true,"acronyms":true,"how":"phrase"}),
+    );
+    assert_eq!(r["total"], 2);
+    for h in r["hits"].as_array().unwrap() {
+        let m = h["snippet"][1].as_str().unwrap();
+        assert!(["השו\"ע", "השולחן ערוך"].contains(&m), "{m}");
+    }
+    assert_eq!(
+        names(&e, json!({"q":"שו\"ע","prefix":true})),
+        ["1.txt"],
+        "turned off"
+    );
+    ask(&e, json!({"op":"acronyms","text":"כה\"ש = כתב השולחן"}));
+    assert_eq!(find("כה\"ש"), ["2.txt"]);
+}
+#[test]
+fn documents_that_are_the_same() {
+    let p = Place::new("copies");
+    let text = "אחת שתיים שלוש ארבע חמש שש שבע שמונה תשע";
+    p.write("a.txt", text);
+    p.write("sub/b.html", &format!("<p>{text}</p>"));
+    p.write("c.txt", &format!("{text} עשר"));
+    p.write("d.txt", "שבע");
+    p.write("e.txt", "שבע");
+    let e = begin(&p);
+    let r = ask(&e, json!({"op":"copies"}));
+    assert_eq!((&r["total"], &r["files"]), (&json!(1), &json!(2)));
+    assert_eq!(
+        r["list"][0],
+        json!([p.docs().join("a.txt"), p.docs().join("sub/b.html")])
+    );
+    assert_eq!(names(&e, json!({"q":"שבע"})).len(), 5);
+    let r = ask(&e, json!({"op":"search","q":"חמש","once":true}));
+    assert_eq!(r["total"], 2);
+    let copies: Vec<_> = r["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| &h["copies"])
+        .collect();
+    assert!(copies.contains(&&json!(1)) && copies.contains(&&json!(0)));
+}

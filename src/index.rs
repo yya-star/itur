@@ -5,10 +5,13 @@
 use crate::{
     files::{self, Kind},
     find::{Place, Plan},
-    hebrew, Result,
+    hebrew,
+    ocr::{Fnv, Reader},
+    Result,
 };
 use std::{
     collections::{HashMap, HashSet},
+    hash::Hasher,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -28,7 +31,7 @@ use tantivy::{
 
 /// Raised when what is kept in the index changes, or the parting into words.
 /// An index of another number is put aside and made anew.
-const VERSION: u32 = 1; // also in installer.nsi
+const VERSION: u32 = 2; // also in installer.nsi
 /// The words of the name of a file come before the words of its text, which
 /// begin at this place.
 pub const NAMES: u32 = 1000;
@@ -46,6 +49,8 @@ pub struct Fields {
     pub mtime: Field,
     pub size: Field,
     pub state: Field,
+    /// Of all the words, to know documents that are the same.
+    pub print: Field,
 }
 /// What became of the text of a file. The numbers are written in the index.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -58,6 +63,8 @@ pub enum State {
     Away = 3,
     /// Held by another program, perhaps. Tried again.
     Busy = 4,
+    /// A scan whose letters were read.
+    Scanned = 5,
 }
 fn schema() -> (Schema, Fields) {
     let mut b = Schema::builder();
@@ -75,7 +82,8 @@ fn schema() -> (Schema, Fields) {
         kind: b.add_u64_field("kind", number.clone()),
         mtime: b.add_u64_field("mtime", number.clone()),
         size: b.add_u64_field("size", number.clone()),
-        state: b.add_u64_field("state", number),
+        state: b.add_u64_field("state", number.clone()),
+        print: b.add_u64_field("print", number),
     };
     (b.build(), f)
 }
@@ -139,6 +147,8 @@ pub enum Job {
     /// See that all the folders are as in the index.
     All,
     Touched(PathBuf),
+    /// The letters of a scan were read.
+    Scanned(PathBuf),
     Anew,
     Stop,
 }
@@ -148,10 +158,11 @@ pub struct Store {
     pub progress: Arc<Mutex<Progress>>,
     roots: Arc<RwLock<Places>>,
     jobs: mpsc::Sender<Job>,
+    pub reading: Reader,
 }
 impl Store {
     /// Opens the index in a folder, and begins to bring it up to date.
-    pub fn open(dir: &Path, roots: Places) -> Result<Self> {
+    pub fn open(dir: &Path, roots: Places, ocr: bool) -> Result<Self> {
         let (schema, fields) = schema();
         std::fs::create_dir_all(dir)?;
         let here = dir.join(format!("index-{VERSION}"));
@@ -204,6 +215,7 @@ impl Store {
             asked: 1,
             ..Default::default()
         }));
+        let scans = Arc::new(Mutex::new(vec![]));
         let keeper = Keeper {
             own: dir.into(),
             f: fields,
@@ -215,7 +227,9 @@ impl Store {
             watcher: None,
             watched: vec![],
             jobs: tx.clone(),
+            scans: scans.clone(),
         };
+        let reading = Reader::new(dir.into(), ocr, scans, tx.clone());
         std::thread::spawn(move || keeper.run(rx));
         let _ = tx.send(Job::All);
         Ok(Self {
@@ -224,6 +238,7 @@ impl Store {
             progress,
             roots,
             jobs: tx,
+            reading,
         })
     }
     pub fn ask(&self, job: Job) {
@@ -260,6 +275,8 @@ struct Keeper {
     watcher: Option<notify::RecommendedWatcher>,
     watched: Vec<PathBuf>,
     jobs: mpsc::Sender<Job>,
+    /// The files that wait for their letters to be read.
+    scans: Arc<Mutex<Vec<PathBuf>>>,
 }
 impl Keeper {
     fn run(mut self, rx: mpsc::Receiver<Job>) {
@@ -285,6 +302,13 @@ impl Keeper {
                             Job::All => (all, asked) = (true, asked + 1),
                             Job::Anew => (anew, asked) = (true, asked + 1),
                             Job::Stop => return,
+                            Job::Scanned(p) => {
+                                if let Some(m) = self.known.get_mut(&*p.to_string_lossy()) {
+                                    m.state = State::Busy as u64;
+                                    touched.insert(p);
+                                    since.get_or_insert_with(Instant::now);
+                                }
+                            }
                             Job::Touched(p) => {
                                 touched.insert(p);
                                 since.get_or_insert_with(Instant::now);
@@ -310,8 +334,22 @@ impl Keeper {
                 let paths = touched.drain().collect();
                 self.guard(|k| k.sync(paths))
             }
+            self.waiting();
             self.progress.lock().unwrap().asked -= asked;
         }
+    }
+    /// Tells which files are scans that were not read, the newest first.
+    fn waiting(&self) {
+        let mut list: Vec<_> = self
+            .known
+            .iter()
+            .filter(|(p, m)| {
+                m.state == State::NoText as u64 && files::extension(Path::new(p)) == "pdf"
+            })
+            .map(|(p, m)| (std::cmp::Reverse(m.time), PathBuf::from(p)))
+            .collect();
+        list.sort();
+        *self.scans.lock().unwrap() = list.into_iter().map(|x| x.1).collect()
     }
     /// Does a part of the work. A failure is told, and the thread goes on.
     fn guard(&mut self, work: impl FnOnce(&mut Self) -> Result<()>) {
@@ -531,7 +569,7 @@ impl Keeper {
                 "הקובץ שמור בענן ולא במחשב".into(),
             )
         } else {
-            read(&seen.path)
+            read(&seen.path, &self.own)
         };
         let name = seen
             .path
@@ -542,7 +580,16 @@ impl Keeper {
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let mut print = Fnv(0xcbf29ce484222325);
+        let mut count = 0;
         let tokens = numbered(&stem, &text)
+            .inspect(|(p, t)| {
+                if *p >= NAMES {
+                    count += 1;
+                    print.write(t.word.as_bytes());
+                    print.write(b" ")
+                }
+            })
             .map(|(p, t)| Token {
                 offset_from: 0,
                 offset_to: 0,
@@ -572,6 +619,8 @@ impl Keeper {
         d.add_u64(f.mtime, seen.time);
         d.add_u64(f.size, seen.size);
         d.add_u64(f.state, state as u64);
+        // A few words may be the same by chance.
+        d.add_u64(f.print, if count < 8 { 0 } else { print.finish() });
         self.writer.delete_term(Term::from_field_text(f.path, key));
         self.writer.add_document(d)?;
         Ok(Mark {
@@ -582,11 +631,23 @@ impl Keeper {
     }
 }
 /// The text of a file, or why there is none.
-fn read(path: &Path) -> (State, String, String) {
+fn read(path: &Path, home: &Path) -> (State, String, String) {
     let r = std::panic::catch_unwind(|| files::plain(path));
     match r {
         Ok(Ok(Some(t))) => (State::Read, t, String::new()),
-        Ok(Ok(None)) => (State::NoText, String::new(), "סריקה בלי טקסט".into()),
+        Ok(Ok(None)) => match crate::ocr::text(home, path) {
+            Some(t) if !t.is_empty() => (
+                State::Scanned,
+                t,
+                "הטקסט זוהה מתוך סריקה, וייתכנו בו שגיאות".into(),
+            ),
+            Some(_) => (
+                State::NoText,
+                String::new(),
+                "סריקה שלא זוהה בה טקסט".into(),
+            ),
+            None => (State::NoText, String::new(), "סריקה בלי טקסט".into()),
+        },
         Ok(Err(e)) if e.is::<std::io::Error>() => {
             (State::Busy, String::new(), format!("הקובץ לא נפתח: {e}"))
         }

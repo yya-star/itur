@@ -1,6 +1,6 @@
 [package]
 name="itur"
-version="0.2.0"
+version="0.3.0"
 edition="2021"
 description="חיפוש מהיר בתוכן המסמכים שבמחשב, בעברית"
 [dependencies]
@@ -17,6 +17,8 @@ pdf-extract="0.12.1"
 calamine="0.41"
 # The container of the old files of Office.
 cfb="0.17"
+# Draws the pages of scans, for reading the letters in them.
+hayro="0.10"
 # Tells when files change.
 notify="8"
 [target.'cfg(windows)'.dependencies]

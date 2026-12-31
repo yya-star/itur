@@ -12,6 +12,9 @@ const put = (n, t) => fs.writeFileSync(path.join(docs, n), t);
 put("הלכות שבת.txt", "דיני הדלקת נרות. השולחן ערוך, והנרות דולקים.\n" + "שורה נוספת בטקסט.\n".repeat(80) + "ועוד על השולחן ועל הנרות.\n");
 put("שולחן קטן.txt", "רשימת רהיטים: שולחן, כיסא וארון.");
 put("מכתב.html", "<p>שלחן ישן <b>למכירה</b></p><script>window.bad=1</script>");
+const same = "מסמך זהה של בננות בשני מקומות שונים, ויש בו די מילים";
+put("בננות.txt", same);
+put("עותק.txt", same);
 put("קוד.md", "# כותרת\n<img src=x onerror='window.bad=1'> &lt;img src=x onerror='window.bad=1'&gt; נרות");
 fs.copyFileSync(path.join(__dirname, "data/pdf/scanned.pdf"), path.join(docs, "סריקה.pdf"));
 fs.mkdirSync(path.join(docs, "ישן"));
@@ -54,7 +57,7 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
   const shot = (n) => pictures && page.screenshot({ path: path.join(pictures, n + ".png") });
   try {
     await page.getByRole("button", { name: "בחירת תיקייה" }).click();
-    await page.getByText("53 מסמכים באינדקס").waitFor();
+    await page.getByText("55 מסמכים באינדקס").waitFor();
     await page.locator("#q").fill("שולחן");
     await list(["שולחן קטן.txt", "הלכות שבת.txt"], "prefixes are on at first");
     const about = await page.locator(".hit .about").first().textContent();
@@ -98,6 +101,12 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     await page.locator("#hits").evaluate((h) => (h.scrollTop = h.scrollHeight));
     await page.waitForFunction(() => document.querySelectorAll(".hit").length === 45);
     assert.equal(new Set(await names()).size, 45, "each result once");
+    await page.locator("#q").fill("בננות");
+    await page.waitForFunction(() => document.querySelectorAll(".hit").length === 2);
+    await page.locator("#once").check();
+    await page.getByText("ועוד עותק זהה").waitFor();
+    assert.equal((await names()).length, 1);
+    await page.locator("#once").uncheck();
     await page.locator("#q").fill("תות");
     await list(["תות.txt"]);
     await page.locator("#forms").check();
@@ -124,9 +133,15 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     await page.getByText("לא נמצאו מסמכים").waitFor();
     await page.locator("#folders").click();
     await page.getByText("סריקה בלי טקסט").waitFor();
+    await page.getByText("2 קבצים ב־קבוצה אחת").waitFor();
     await shot("folders");
     await page.keyboard.press("Escape");
     await page.locator("#spelling").check();
+    await page.locator("#q").fill('שו"ע');
+    await page.locator(".snip mark", { hasText: "השולחן ערוך" }).waitFor();
+    await page.locator("#acronyms").uncheck();
+    await page.getByText("לא נמצאו מסמכים").waitFor();
+    await page.locator("#acronyms").check();
     await page.locator("#settings").click();
     await page.locator("#theme").selectOption("dark");
     await shot("settings");

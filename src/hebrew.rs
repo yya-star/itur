@@ -4,7 +4,7 @@ use regex::Regex;
 use std::collections::HashMap;
 
 /// Letters which attach to the beginning of a word, in the order they join.
-const PREFIXES: &[&str] = &[
+pub const PREFIXES: &[&str] = &[
     "ו", "ה", "ב", "ל", "מ", "ש", "כ", "ד", "וה", "וב", "ול", "ומ", "וש", "וכ", "וד", "שה", "שב",
     "של", "שמ", "שכ", "דה", "דב", "דל", "דמ", "דכ", "מה", "בה", "לה", "כה", "כש", "מש", "לכש",
     "כשה", "מהש", "ושה", "ושב", "ושל", "ושמ", "וכש", "ומה", "ובה", "ולה", "וכה", "ודה", "ודב",

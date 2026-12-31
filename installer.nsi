@@ -5,7 +5,7 @@ Unicode true
 !include LogicLib.nsh
 ; The check on GitHub gives the version of Cargo.toml.
 !ifndef VERSION
-  !define VERSION "0.2.0"
+  !define VERSION "0.3.0"
 !endif
 !ifndef EXE
   !define EXE "target\release\itur.exe"
@@ -65,6 +65,12 @@ Section "איתור" Main
   Call WaitClosed
   SetOutPath "$INSTDIR"
   File "/oname=Itur.exe" "${EXE}"
+  ; Tesseract, which reads the letters in scans.
+  !ifdef OCR
+    SetOutPath "$INSTDIR\ocr"
+    File /r "${OCR}\*.*"
+    SetOutPath "$INSTDIR"
+  !endif
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\איתור.lnk" "$INSTDIR\Itur.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "איתור"
@@ -100,11 +106,14 @@ SectionEnd
 Section "Uninstall"
   Call un.WaitClosed
   Delete "$INSTDIR\Itur.exe"
+  RMDir /r "$INSTDIR\ocr"
   Delete "$INSTDIR\Uninstall.exe"
   ; The index is made of the documents and can be made again. The choices of
   ; the user stay, in settings.json.
   RMDir /r "$LOCALAPPDATA\Itur\WebView"
   RMDir /r "$LOCALAPPDATA\Itur\index-1"
+  RMDir /r "$LOCALAPPDATA\Itur\index-2"
+  RMDir /r "$LOCALAPPDATA\Itur\ocr"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\איתור.lnk"
   Delete "$DESKTOP\איתור.lnk"

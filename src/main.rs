@@ -1,10 +1,12 @@
 // איתור: a fast search in the text of documents on the computer.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod acronyms;
 mod engine;
 mod files;
 mod find;
 mod hebrew;
 mod index;
+mod ocr;
 mod office;
 mod pdf;
 #[cfg(windows)]
@@ -50,7 +52,7 @@ fn serve() -> bool {
     true
 }
 fn main() {
-    if pdf::serve() || serve() {
+    if pdf::serve() || ocr::serve() || serve() {
         return;
     }
     #[cfg(windows)]

@@ -5,12 +5,13 @@
 // and the same rule (`Plan::meet`) says which places in a document count, for
 // the list of results and for the marks in the text alike.
 use crate::{
+    acronyms::{Acronyms, Piece},
     hebrew::{Loose, Word},
     index::{Fields, NAMES},
     Result,
 };
 use serde_json::Value;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 use tantivy::{
     postings::{Postings, SegmentPostings},
     schema::IndexRecordOption,
@@ -42,7 +43,30 @@ pub struct Plan {
 pub type Place = (u32, f32);
 
 impl Plan {
-    pub fn new(msg: &Value) -> Self {
+    /// A plan for every way to write the query: with acronyms opened, and with
+    /// words closed into an acronym. The first is the query as it was written.
+    pub fn all(msg: &Value, acronyms: &Acronyms) -> Vec<Self> {
+        let pieces = pieces(msg["q"].as_str().unwrap_or(""));
+        let (no, yes): (Vec<_>, Vec<_>) = pieces.into_iter().partition(|p| p.no);
+        let ways = |p: &[Piece]| match msg["acronyms"] == true {
+            true => acronyms.ways(p),
+            false => vec![p.to_vec()],
+        };
+        // Each thing to leave out is left out in every way it may be written.
+        let mut out = vec![];
+        for p in &no {
+            for p in ways(std::slice::from_ref(p)).concat() {
+                if !out.contains(&p) {
+                    out.push(p)
+                }
+            }
+        }
+        ways(&yes)
+            .into_iter()
+            .map(|w| Self::new(msg, &[&w[..], &out[..]].concat()))
+            .collect()
+    }
+    fn new(msg: &Value, pieces: &[Piece]) -> Self {
         let on = |k: &str| msg[k] == true;
         let loose = Loose {
             prefix: on("prefix"),
@@ -50,19 +74,19 @@ impl Plan {
             forms: on("forms"),
         };
         let (mut words, mut quoted, mut without) = (vec![], vec![], vec![]);
-        for (text, quote, no) in pieces(msg["q"].as_str().unwrap_or("")) {
+        for Piece { text, quote, no } in pieces {
             // What is in quotes is searched for as it is written.
-            let loose = if quote { Loose::default() } else { loose };
+            let loose = if *quote { Loose::default() } else { loose };
             let found = if text.contains('|') && !quote {
-                Word::any(Word::all(&text, loose)).into_iter().collect()
+                Word::any(Word::all(text, loose)).into_iter().collect()
             } else {
-                Word::all(&text, loose)
+                Word::all(text, loose)
             };
             if found.is_empty() {
                 continue;
             }
             // Two words joined, as על־כן, stand together too.
-            if no {
+            if *no {
                 without.push(Plan {
                     words: found,
                     quoted: vec![],
@@ -173,8 +197,8 @@ fn near(at: &mut [Vec<Place>], step: u32) {
         })
     }
 }
-/// The query in pieces: its text, whether in quotes, and whether to leave out.
-fn pieces(q: &str) -> Vec<(String, bool, bool)> {
+/// The query in pieces.
+fn pieces(q: &str) -> Vec<Piece> {
     let quote = |c: char| matches!(c, '"' | '״' | '“' | '”' | '„');
     static OR: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\s*\|\s*").unwrap());
     let c: Vec<char> = OR.replace_all(q, "|").chars().collect();
@@ -201,7 +225,11 @@ fn pieces(q: &str) -> Vec<(String, bool, bool)> {
                 (i, j.unwrap_or(c.len()), j.unwrap_or(c.len()))
             }
         };
-        out.push((c[from..to].iter().collect(), close.is_some(), no));
+        out.push(Piece {
+            text: c[from..to].iter().collect(),
+            quote: close.is_some(),
+            no,
+        });
         i = next.max(i + 1);
     }
     out
@@ -215,6 +243,10 @@ pub struct Hit {
     pub count: u32,
     pub kind: u64,
     pub time: u64,
+    /// The same for documents with the same words, or 0.
+    pub print: u64,
+    /// Others like it that were taken off the list.
+    pub copies: u32,
 }
 #[derive(Default)]
 pub struct Found {
@@ -385,9 +417,43 @@ pub struct Limits {
     pub folder: Option<String>,
     pub since: u64,
 }
-pub fn search(s: &Searcher, f: &Fields, plan: &Plan, limits: &Limits) -> Result<Found> {
+/// The documents that answer any of the plans.
+pub fn search(s: &Searcher, f: &Fields, plans: &[Plan], limits: &Limits) -> Result<Found> {
+    let mut all: Vec<Hit> = vec![];
+    let mut at: HashMap<DocAddress, usize> = HashMap::new();
+    for (i, plan) in plans.iter().enumerate() {
+        for mut h in one(s, f, plan, limits)? {
+            if i > 0 {
+                h.score *= 0.95
+            }
+            if plans.len() == 1 {
+                all.push(h);
+                continue;
+            }
+            match at.get(&h.at) {
+                Some(k) => {
+                    let old = &mut all[*k];
+                    let count = old.count + h.count;
+                    if h.score > old.score {
+                        *old = h
+                    }
+                    old.count = count
+                }
+                None => {
+                    at.insert(h.at, all.len());
+                    all.push(h)
+                }
+            }
+        }
+    }
+    let mut kinds = [0; 8];
+    all.iter().for_each(|h| kinds[h.kind.min(7) as usize] += 1);
+    all.retain(|h| limits.kinds.is_empty() || limits.kinds.contains(&h.kind));
+    Ok(Found { hits: all, kinds })
+}
+fn one(s: &Searcher, f: &Fields, plan: &Plan, limits: &Limits) -> Result<Vec<Hit>> {
     if plan.words.is_empty() {
-        return Ok(Found::default());
+        return Ok(vec![]);
     }
     let parts = s.segment_readers();
     // First how common each word is in all, and then the documents.
@@ -416,14 +482,7 @@ pub fn search(s: &Searcher, f: &Fields, plan: &Plan, limits: &Limits) -> Result<
     let lists = each(parts, |n, r| {
         part(n, r, f, plan, limits, &found[n], &rare, mean)
     })?;
-    let mut all = Found::default();
-    for p in lists {
-        all.hits.extend(p.hits);
-        for (a, b) in all.kinds.iter_mut().zip(p.kinds) {
-            *a += b
-        }
-    }
-    Ok(all)
+    Ok(lists.into_iter().flatten().collect())
 }
 /// The same work on every part of the index at once.
 fn each<T: Send>(
@@ -457,11 +516,12 @@ fn part(
     words: &[Vec<Form>],
     rare: &[f32],
     mean: f32,
-) -> Result<Found> {
+) -> Result<Vec<Hit>> {
     let mut docs = holding(r, f, words)?;
     docs.retain(|d| !r.is_deleted(*d));
     let times = r.fast_fields().u64("mtime")?;
     let kinds = r.fast_fields().u64("kind")?;
+    let prints = r.fast_fields().u64("print")?;
     let get = |c: &tantivy::columnar::Column<u64>, d: DocId| c.first(d).unwrap_or(0);
     if limits.since > 0 {
         docs.retain(|d| get(&times, *d) >= limits.since)
@@ -494,13 +554,9 @@ fn part(
         docs.retain(|d| !out.contains(d))
     }
     let lengths = r.get_fieldnorms_reader(f.body)?;
-    let mut all = Found::default();
+    let mut all = vec![];
     answering(r, f, plan, words, &docs, |d, at| {
         let kind = get(&kinds, d);
-        all.kinds[kind.min(7) as usize] += 1;
-        if !limits.kinds.is_empty() && !limits.kinds.contains(&kind) {
-            return;
-        }
         let long = 0.4 + 0.6 * lengths.fieldnorm(d) as f32 / mean;
         let mut score = 0.0;
         for (w, rare) in at.iter().zip(rare) {
@@ -528,13 +584,15 @@ fn part(
                 .min();
             near.map(|x| x.0).or(first)
         };
-        all.hits.push(Hit {
+        all.push(Hit {
             at: DocAddress::new(n as u32, d),
             score,
             place,
             count: at.iter().map(|w| w.len() as u32).sum(),
             kind,
             time: get(&times, d),
+            print: get(&prints, d),
+            copies: 0,
         })
     })?;
     Ok(all)
@@ -544,8 +602,11 @@ fn part(
 mod tests {
     use super::*;
     use serde_json::json;
+    fn plan(msg: Value) -> Plan {
+        Plan::all(&msg, &Acronyms::default()).remove(0)
+    }
     fn meet(msg: Value, text: &str) -> Option<Vec<Vec<u32>>> {
-        let plan = Plan::new(&msg);
+        let plan = plan(msg);
         let places = crate::index::places(&plan, text);
         plan.meet(places).map(|w| {
             w.iter()
@@ -556,7 +617,11 @@ mod tests {
     #[test]
     fn a_query_in_pieces() {
         let p = |q| pieces(q);
-        let s = |t: &str, a, b| (t.to_string(), a, b);
+        let s = |t: &str, a, b| Piece {
+            text: t.to_string(),
+            quote: a,
+            no: b,
+        };
         assert_eq!(
             p("רמב\"ם הלכות"),
             [s("רמב\"ם", false, false), s("הלכות", false, false)]
@@ -573,7 +638,7 @@ mod tests {
             p(" - \"אמר"),
             [s("-", false, false), s("\"אמר", false, false)]
         );
-        assert!(p("").is_empty() && Plan::new(&json!({"q":"\" - *"})).words.is_empty());
+        assert!(p("").is_empty() && plan(json!({"q":"\" - *"})).words.is_empty());
     }
     #[test]
     fn together_and_near() {
@@ -613,7 +678,7 @@ mod tests {
             Some(vec![vec![4], vec![5]])
         );
         assert_eq!(meet(json!({"q":"אביי|רבינא"}), t), None);
-        assert!(Plan::new(&json!({"q":"|"})).words.is_empty());
+        assert!(plan(json!({"q":"|"})).words.is_empty());
     }
     #[test]
     fn the_closest_stretch() {

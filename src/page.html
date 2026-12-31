@@ -55,7 +55,10 @@ dialog h3{margin:18px 0 4px;font-size:16px}
 dialog p{margin:4px 0 8px;color:var(--dim);font-size:14px}
 .item{display:flex;gap:10px;align-items:center;border-top:1px solid var(--line);padding:7px 0}
 .item span{flex:1;overflow-wrap:anywhere}
-#bads{max-height:220px;overflow:auto;font-size:14px}
+#bads,#copies{max-height:220px;overflow:auto;font-size:14px}
+small{color:var(--dim)}
+textarea{width:100%;margin-top:6px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:6px 9px;resize:vertical}
+.note{color:var(--dim);font-size:14px;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:12px}
 kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;font-size:13px}
 [hidden]{display:none!important}
 </style>
@@ -74,8 +77,10 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <label id="orderbox" hidden><input id="ordered" type="checkbox">לפי הסדר</label>
 <label title="שולחן, וגם: והשולחן, בשולחן"><input id="prefix" type="checkbox" checked>אותיות שימוש</label>
 <label title="ספר, וגם: ספרים, ספרו, ספריהם"><input id="forms" type="checkbox">נטיות</label>
+<label title="שו״ע, וגם: שולחן ערוך. ולהפך"><input id="acronyms" type="checkbox" checked>ראשי תיבות</label>
 <label title="שולחן, וגם: שלחן"><input id="spelling" type="checkbox">כתיב מלא וחסר</label>
 <label><input id="names" type="checkbox">רק בשם הקובץ</label>
+<label title="ממסמכים שהטקסט שלהם זהה יוצג אחד"><input id="once" type="checkbox">בלי כפולים</label>
 <select id="kind" aria-label="סוג הקובץ"></select>
 <select id="folder" aria-label="תיקייה"></select>
 <select id="since" aria-label="תאריך"><option value="0">כל התאריכים</option><option value="7">בשבוע האחרון</option><option value="31">בחודש האחרון</option><option value="366">בשנה האחרונה</option></select>
@@ -99,6 +104,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <div id="list"></div>
 <div class="row" style="margin-top:12px"><button id="pick" class="main">הוספת תיקייה</button><button id="pickskip">תיקייה שלא תיקרא</button><button id="refresh">בדיקת שינויים עכשיו</button></div>
 <p id="folderbad" class="bad" role="alert"></p>
+<div id="copiesbox" hidden><h3>קבצים שהטקסט שלהם זהה</h3><p id="copiestold"></p><div id="copies"></div></div>
 <div id="badsbox" hidden><h3>קבצים שהטקסט שלהם לא נקרא</h3><p id="badstold"></p><div id="bads"></div></div>
 <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="close">סגירה</button></div></dialog>
 
@@ -106,6 +112,8 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <div class="item"><span>צבעים</span><select id="theme" aria-label="צבעים"><option value="">כמו ב־Windows</option><option value="light">בהיר</option><option value="dark">כהה</option></select></div>
 <div class="item"><span>גודל הטקסט במסמך</span><input id="size" aria-label="גודל הטקסט במסמך" type="number" min="11" max="36" style="width:70px"></div>
 <div class="item"><span>שמירת חיפושים אחרונים</span><input id="keeprecent" aria-label="שמירת חיפושים אחרונים" type="checkbox"></div>
+<div class="item"><span>זיהוי טקסט בסריקות (PDF בלי טקסט)<br><small id="ocrtold"></small></span><input id="ocr" aria-label="זיהוי טקסט בסריקות" type="checkbox"></div>
+<div class="item" style="display:block"><label for="own">ראשי תיבות משלך, שורה לכל אחד. לדוגמה: <span dir="rtl">קצש"ע = קיצור שולחן ערוך</span></label><textarea id="own" rows="3"></textarea></div>
 <div class="item"><span>בניית האינדקס מחדש. המסמכים אינם משתנים</span><button id="anew">בנייה מחדש</button></div>
 <h3>איך מחפשים</h3>
 <p><b>"אמר רבא"</b> במירכאות: המילים צמודות וכפי שנכתבו.<br><b>-מילה</b> עם מינוס לפניה: רק מסמכים שאינה בהם.<br><b>ספר*</b> עם כוכבית: כל מילה שמתחילה כך. אפשר גם <b>*ספר</b> וגם <b>ס*ר</b>.<br><b>שולחן|כיסא</b> עם קו ביניהן: אחת המילים.<br><b>שולחן~</b> עם גל אחריה: גם בשגיאה של אות אחת.</p>
@@ -117,7 +125,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 "use strict";
 const $ = (id) => document.getElementById(id);
 const KINDS = ["Word", "PDF", "טקסט", "דף אינטרנט", "ספר EPUB", "Excel", "מצגת"], SLIDES = 6;
-const TICKS = ["prefix", "forms", "spelling", "names", "ordered"], CHOICES = ["how", "gap", "sort"];
+const TICKS = ["prefix", "acronyms", "once", "forms", "spelling", "names", "ordered"], CHOICES = ["how", "gap", "sort"];
 let seq = 0, state = null, prefs = {}, hits = [], total = 0, picked = -1, asked = null, begins = false, shown = null, wasBusy = false;
 const waiting = new Map();
 function ask(op, more = {}) {
@@ -199,6 +207,7 @@ function advice(q, r) {
   if (state?.busy) return "הקבצים עדיין נקראים. ייתכן שהתוצאות יגיעו בהמשך";
   if (r.kinds.some((n) => n)) return "יש תוצאות בסוגי קבצים אחרים";
   if (q.folder) return "החיפוש מוגבל לתיקייה אחת. אפשר לבחור ״כל התיקיות״";
+  if (state?.ocr.left && !state.ocr.on) return "יש סריקות שהטקסט שלהן לא נקרא. אפשר להפעיל זיהוי טקסט בהגדרות";
   if (!q.forms) return "אפשר לנסות עם ״נטיות״";
   if (!q.spelling) return "אפשר לנסות עם ״כתיב מלא וחסר״";
   return "אפשר לנסות פחות מילים, או סימן ~ אחרי מילה שאולי נכתבה בשגיאה";
@@ -217,6 +226,7 @@ function card(h, i) {
   c.append(el("div", "name", h.name));
   const about = [count(h.count, "מופע אחד", "מופעים")];
   const where = h.path.slice(0, -h.name.length - 1);
+  if (h.copies) about.push(h.copies === 1 ? "ועוד עותק זהה" : `ועוד ${h.copies.toLocaleString("he")} עותקים זהים`);
   about.push(`\u2068${where}\u2069`);
   const a = el("div", "about", about.join(" · "));
   a.title = `${h.path}\n${new Date(h.time).toLocaleDateString("he-IL")}`;
@@ -304,7 +314,8 @@ async function load(path, hit, mine) {
   );
   if (r.after) all.append(el("span", "page", "המשך המסמך אינו מוצג כאן. אפשר לפתוח אותו"));
   text.replaceChildren(all);
-  if (r.why) text.replaceChildren(el("div", "empty", r.why));
+  // Of a scan there is a text, and a word on where it came from.
+  if (r.why) r.pieces.join("").trim() ? text.prepend(el("div", "note", r.why)) : text.replaceChildren(el("div", "empty", r.why));
   text.scrollTop = 0;
   stand(r.hit);
 }
@@ -388,6 +399,13 @@ for (const k of [...TICKS, ...CHOICES])
 for (const k of ["kind", "folder", "since"]) $(k).onchange = search;
 $("q").oninput = () => soon();
 $("q").onchange = remember;
+$("ocr").onchange = async () => {
+  told(await ask("ocr", { on: $("ocr").checked }));
+};
+$("own").onchange = async () => {
+  told(await ask("acronyms", { text: $("own").value }));
+  if (asked) search(true);
+};
 $("theme").onchange = () => {
   prefs.theme = $("theme").value;
   paint();
@@ -413,6 +431,7 @@ $("settings").onclick = () => {
   $("theme").value = prefs.theme || "";
   $("size").value = prefs.size || 16;
   $("keeprecent").checked = prefs.recent !== false;
+  $("own").value = state?.acronyms || "";
   $("version").textContent = `איתור ${state?.version || ""}, גרסה לניסיון לפני הפצה`;
   $("settingsbox").showModal();
 };
@@ -434,7 +453,22 @@ $("folders").onclick = () => {
   $("foldersbox").showModal();
   problems();
 };
+async function copies() {
+  const r = await ask("copies");
+  $("copiesbox").hidden = !r.total;
+  if (!r.total) return;
+  $("copiestold").textContent = `${r.files.toLocaleString("he")} קבצים ב־${count(r.total, "קבוצה אחת", "קבוצות")}. איתור אינה מוחקת דבר.` + (r.total > r.list.length ? ` מוצגות ${r.list.length} קבוצות.` : "");
+  $("copies").replaceChildren(
+    ...r.list.map((g) => {
+      const e = el("div", "item"), s = el("span");
+      s.append(...g.map((p) => Object.assign(el("div", "", p), { dir: "ltr", style: "text-align:right" })));
+      e.append(s);
+      return e;
+    }),
+  );
+}
 async function problems() {
+  copies();
   const r = await ask("problems");
   $("badsbox").hidden = !r.total;
   if (!r.total) return;
@@ -466,8 +500,12 @@ function told(s) {
     recent();
   }
   $("count").textContent = count(s.documents, "מסמך אחד באינדקס", "מסמכים באינדקס");
+  $("ocr").checked = s.ocr.on;
+  $("ocr").disabled = !s.ocr.there;
+  $("ocrtold").textContent = !s.ocr.there ? "הרכיב אינו מותקן. הוא נכלל בקובץ ההתקנה של איתור" : s.ocr.left ? `${count(s.ocr.left, "סריקה אחת ממתינה", "סריקות ממתינות")}. הזיהוי איטי, רץ ברקע, ונשמר גם אם סוגרים באמצע` : "אין סריקות שממתינות לזיהוי. הזיהוי נעשה במחשב הזה בלבד";
+  const reading = s.ocr.name && `זיהוי טקסט בסריקה: ${s.ocr.name}, עמוד ${s.ocr.page} מתוך ${s.ocr.pages}` + (s.ocr.left > 1 ? `, ועוד ${count(s.ocr.left - 1, "קובץ אחד", "קבצים")}` : "");
   $("now").classList.toggle("bad", !!s.problem);
-  $("now").textContent = s.problem || (s.total ? `נקראו ${s.done.toLocaleString("he")} מתוך ${s.total.toLocaleString("he")}: ${s.now}` : s.busy ? "בדיקת שינויים" : s.missing.length ? "תיקייה אחת או יותר אינה נגישה כרגע" : "האינדקס מעודכן");
+  $("now").textContent = s.problem || (s.total ? `נקראו ${s.done.toLocaleString("he")} מתוך ${s.total.toLocaleString("he")}: ${s.now}` : s.busy ? "בדיקת שינויים" : reading ? reading : s.missing.length ? "תיקייה אחת או יותר אינה נגישה כרגע" : "האינדקס מעודכן");
   const now = JSON.stringify([s.folders, s.skip, s.missing]);
   if (now !== drawn) {
     drawn = now;

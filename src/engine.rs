@@ -1,5 +1,6 @@
 // What the page asks for, and the answers. One request and one answer, in JSON.
 use crate::{
+    acronyms::Acronyms,
     files::Kind,
     find::{self, Found, Hit, Limits, Plan},
     hebrew,
@@ -8,8 +9,9 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{atomic::Ordering::Relaxed, Arc, Mutex},
 };
 use tantivy::{schema::Value as _, Searcher, TantivyDocument};
 
@@ -31,6 +33,7 @@ pub struct Engine {
     settings: Mutex<Value>,
     store: Store,
     last: Mutex<Option<Last>>,
+    acronyms: Mutex<Arc<Acronyms>>,
 }
 /// Where the program keeps its own files.
 pub fn home() -> PathBuf {
@@ -59,9 +62,10 @@ impl Engine {
                 }),
             Err(_) => json!({}),
         };
-        let store = Store::open(&dir, places(&settings))?;
+        let store = Store::open(&dir, places(&settings), settings["ocr"] == true)?;
         Ok(Self {
             dir,
+            acronyms: Mutex::new(Arc::new(own_acronyms(&settings))),
             settings: Mutex::new(settings),
             store,
             last: Mutex::new(None),
@@ -118,11 +122,23 @@ impl Engine {
                 self.state()
             }
             "prefs" => {
-                let mut s = self.settings.lock().unwrap();
-                s["prefs"] = msg["prefs"].clone();
-                self.write(&s)?;
+                self.set("prefs", msg["prefs"].clone())?;
                 Ok(json!({}))
             }
+            "ocr" => {
+                let on = msg["on"] == true;
+                self.set("ocr", json!(on))?;
+                self.store.reading.on.store(on, Relaxed);
+                self.state()
+            }
+            "acronyms" => {
+                self.set("acronyms", json!(msg["text"].as_str().unwrap_or("")))?;
+                let new = own_acronyms(&self.settings.lock().unwrap());
+                *self.acronyms.lock().unwrap() = Arc::new(new);
+                *self.last.lock().unwrap() = None;
+                self.state()
+            }
+            "copies" => self.copies(),
             "problems" => self.problems(),
             "open" | "show" => {
                 // Only what was indexed is given to another program.
@@ -140,7 +156,14 @@ impl Engine {
     fn state(&self) -> Result<Value> {
         let p = self.store.progress.lock().unwrap().clone();
         let s = self.settings.lock().unwrap();
+        let r = self.store.reading.now.lock().unwrap().clone();
         Ok(json!({
+            "ocr": {
+                "there": crate::ocr::engine().is_some(),
+                "on": self.store.reading.on.load(Relaxed),
+                "name": r.name, "page": r.page, "pages": r.pages, "left": r.left,
+            },
+            "acronyms": s["acronyms"].as_str().unwrap_or(""),
             "folders": s["folders"].as_array().cloned().unwrap_or_default(),
             "skip": s["skip"].as_array().cloned().unwrap_or_default(),
             "prefs": s["prefs"],
@@ -150,6 +173,14 @@ impl Engine {
             "missing": p.missing,
             "version": env!("CARGO_PKG_VERSION"),
         }))
+    }
+    fn set(&self, key: &str, v: Value) -> Result<()> {
+        let mut s = self.settings.lock().unwrap();
+        let mut new = s.clone();
+        new[key] = v;
+        self.write(&new)?;
+        *s = new;
+        Ok(())
     }
     fn write(&self, v: &Value) -> Result<()> {
         let file = self.dir.join("settings.json");
@@ -201,7 +232,7 @@ impl Engine {
         for (n, r) in s.segment_readers().iter().enumerate() {
             let state = r.fast_fields().u64("state")?;
             for d in r.doc_ids_alive() {
-                if state.first(d).unwrap_or(0) == 0 {
+                if matches!(state.first(d).unwrap_or(0), 0 | 5) {
                     continue;
                 }
                 total += 1;
@@ -213,6 +244,46 @@ impl Engine {
             }
         }
         Ok(json!({"list":list,"total":total}))
+    }
+    /// Groups of documents with the same words in them.
+    fn copies(&self) -> Result<Value> {
+        const MOST: usize = 200;
+        let s = self.store.reader.searcher();
+        let mut all: HashMap<u64, Vec<tantivy::DocAddress>> = HashMap::new();
+        for (n, r) in s.segment_readers().iter().enumerate() {
+            let print = r.fast_fields().u64("print")?;
+            for d in r.doc_ids_alive() {
+                match print.first(d).unwrap_or(0) {
+                    0 => (),
+                    p => all
+                        .entry(p)
+                        .or_default()
+                        .push(tantivy::DocAddress::new(n as u32, d)),
+                }
+            }
+        }
+        all.retain(|_, l| l.len() > 1);
+        let (total, files) = (all.len(), all.values().map(Vec::len).sum::<usize>());
+        let mut list = vec![];
+        for group in all.values().take(MOST) {
+            let mut paths = vec![];
+            for at in group {
+                let d: TantivyDocument = s.doc(*at)?;
+                paths.push(text(&d, self.store.fields.path).to_string())
+            }
+            paths.sort();
+            list.push(paths)
+        }
+        list.sort();
+        Ok(json!({"list":list,"total":total,"files":files}))
+    }
+    fn plans(&self, msg: &Value, begins: bool) -> Vec<Plan> {
+        let acronyms = self.acronyms.lock().unwrap().clone();
+        let mut plans = Plan::all(msg, &acronyms);
+        for w in plans.iter_mut().filter_map(|p| p.words.last_mut()) {
+            w.begins = begins
+        }
+        plans
     }
     fn search(&self, msg: &Value) -> Result<Value> {
         let start = std::time::Instant::now();
@@ -236,16 +307,18 @@ impl Engine {
                 since: msg["since"].as_u64().unwrap_or(0),
             };
             let searcher = self.store.reader.searcher();
-            let mut plan = Plan::new(msg);
-            let mut found = find::search(&searcher, f, &plan, &limits)?;
+            let plans = self.plans(msg, false);
+            let mut found = find::search(&searcher, f, &plans, &limits)?;
             // Nothing: perhaps the last word is still being written.
             let mut begins = false;
-            if found.kinds.iter().sum::<usize>() == 0 && !plan.words.is_empty() {
-                plan.words.last_mut().unwrap().begins = true;
-                found = find::search(&searcher, f, &plan, &limits)?;
+            if found.kinds.iter().sum::<usize>() == 0 && !plans[0].words.is_empty() {
+                found = find::search(&searcher, f, &self.plans(msg, true), &limits)?;
                 begins = !found.hits.is_empty();
             }
             order(&mut found, &searcher, msg["sort"].as_str().unwrap_or(""))?;
+            if msg["once"] == true {
+                once(&mut found.hits)
+            }
             *last = Some(Last {
                 asked,
                 searcher,
@@ -255,10 +328,7 @@ impl Engine {
             });
         }
         let l = last.as_ref().unwrap();
-        let mut plan = Plan::new(msg);
-        if let (true, Some(w)) = (l.begins, plan.words.last_mut()) {
-            w.begins = true
-        }
+        let plans = self.plans(msg, l.begins);
         let mut hits = vec![];
         for h in l.found.hits.iter().skip(from).take(PAGE) {
             let d: TantivyDocument = l.searcher.doc(h.at)?;
@@ -270,10 +340,11 @@ impl Engine {
                 "time": h.time,
                 "size": number(&d, f.size),
                 "count": h.count,
+                "copies": h.copies,
                 "why": text(&d, f.why),
             });
             if let Some(p) = h.place {
-                let (pieces, at) = snippet(&plan, body, p - NAMES);
+                let (pieces, at) = snippet(&plans, body, p - NAMES);
                 hit["snippet"] = pieces;
                 if h.kind == Kind::Pdf as u64 || h.kind == Kind::Slides as u64 {
                     hit["page"] = json!(1 + body[..at].matches('\u{c}').count())
@@ -309,11 +380,7 @@ impl Engine {
         let f = &self.store.fields;
         let d = self.store.document(msg["path"].as_str().unwrap_or(""))?;
         let body = text(&d, f.text);
-        let mut plan = Plan::new(msg);
-        if let (true, Some(w)) = (msg["begins"] == true, plan.words.last_mut()) {
-            w.begins = true
-        }
-        let marks = marks(&plan, body);
+        let marks = marks(&self.plans(msg, msg["begins"] == true), body);
         let hit = (msg["hit"].as_u64().unwrap_or(0) as usize).min(marks.len().saturating_sub(1));
         let (mut a, mut b) = (0, body.len());
         if body.len() > SHOWN * 2 {
@@ -336,6 +403,9 @@ impl Engine {
             "after": b < body.len(),
         }))
     }
+}
+fn own_acronyms(settings: &Value) -> Acronyms {
+    Acronyms::new(settings["acronyms"].as_str().unwrap_or(""))
 }
 fn places(settings: &Value) -> Places {
     let get = |k: &str| {
@@ -412,25 +482,37 @@ fn edge(s: &str, mut i: usize) -> usize {
     }
     i
 }
-/// The places in a text that answer a plan, in bytes. Words that stand one
-/// after the other are one place.
-fn marks(plan: &Plan, body: &str) -> Vec<(usize, usize)> {
-    let mut plan = plan.clone();
+/// Leaves one of each group of documents with the same words: the first.
+fn once(hits: &mut Vec<Hit>) {
+    let mut seen: HashMap<u64, u32> = HashMap::new();
+    hits.retain(|h| {
+        let n = seen.entry(h.print).or_default();
+        *n += 1;
+        h.print == 0 || *n == 1
+    });
+    for h in hits.iter_mut().filter(|h| h.print != 0) {
+        h.copies = seen[&h.print] - 1
+    }
+}
+/// The places in a text that answer any of the plans, in bytes. Words that
+/// stand one after the other are one place.
+fn marks(plans: &[Plan], body: &str) -> Vec<(usize, usize)> {
+    let mut at: Vec<u32> = vec![];
+    let mut add = |l: Vec<Vec<find::Place>>| at.extend(l.into_iter().flatten().map(|p| p.0));
+    let all: Vec<_> = plans.iter().map(|p| index::places(p, body)).collect();
+    let mut found = false;
+    for (plan, places) in plans.iter().zip(&all) {
+        if let Some(l) = plan.meet(places.clone()) {
+            found = true;
+            add(l)
+        }
+    }
     // Found by the name together with the text: the words that are here are marked.
-    let places = index::places(&plan, body);
-    let missing = places.iter().any(Vec::is_empty);
-    let met = if missing {
-        let some: Vec<bool> = places.iter().map(|p| !p.is_empty()).collect();
-        let mut i = 0;
-        plan.words.retain(|_| {
-            i += 1;
-            some[i - 1]
-        });
-        Some(places)
-    } else {
-        plan.meet(places)
-    };
-    let mut at: Vec<u32> = met.into_iter().flatten().flatten().map(|p| p.0).collect();
+    if !found {
+        all.into_iter()
+            .filter(|p| p.iter().any(Vec::is_empty))
+            .for_each(add)
+    }
     at.sort_unstable();
     at.dedup();
     let mut next = at.into_iter().peekable();
@@ -463,7 +545,7 @@ fn cut(body: &str, a: usize, b: usize, marks: &[(usize, usize)]) -> Value {
     json!(out)
 }
 /// A few lines around a word, by its number in the text, and where they begin.
-fn snippet(plan: &Plan, body: &str, place: u32) -> (Value, usize) {
+fn snippet(plans: &[Plan], body: &str, place: u32) -> (Value, usize) {
     let Some(t) = hebrew::tokens(body).nth(place as usize) else {
         return (json!([""]), 0);
     };
@@ -477,5 +559,5 @@ fn snippet(plan: &Plan, body: &str, place: u32) -> (Value, usize) {
         b = t.end + body[t.end..b].rfind(space).unwrap_or(b - t.end)
     }
     let part = &body[a..b];
-    (cut(part, 0, part.len(), &marks(plan, part)), t.start)
+    (cut(part, 0, part.len(), &marks(plans, part)), t.start)
 }
