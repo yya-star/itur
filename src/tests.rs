@@ -387,7 +387,7 @@ fn documents_that_are_the_same() {
     assert_eq!((&r["total"], &r["files"]), (&json!(1), &json!(2)));
     assert_eq!(
         r["list"][0],
-        json!([p.docs().join("a.txt"), p.docs().join("sub/b.html")])
+        json!([p.docs().join("a.txt"), p.docs().join("sub").join("b.html")])
     );
     assert_eq!(names(&e, json!({"q":"שבע"})).len(), 5);
     let r = ask(&e, json!({"op":"search","q":"חמש","once":true}));

@@ -19,9 +19,10 @@ select,input[type=number]{background:var(--card);border:1px solid var(--line);bo
 header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 16px 10px}
 .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 #q{flex:1;min-width:200px;font-size:19px;padding:8px 14px;background:var(--bg);border:1px solid var(--line);border-radius:9px}
-#options{margin-top:9px;color:var(--dim);font-size:14px;gap:8px 16px}
+#options{margin-top:9px;color:var(--dim);font-size:13.5px;gap:8px 12px}
 #options label{display:flex;align-items:center;gap:5px;cursor:pointer}
-#folder{max-width:230px}
+#kind,#folder,#since{max-width:132px}
+#sort{font-size:13px;padding:2px 5px}
 main{flex:1;display:flex;min-height:0}
 #side{width:44%;min-width:290px;display:flex;flex-direction:column;border-inline-end:1px solid var(--line)}
 #head{display:flex;align-items:center;gap:8px;padding:5px 16px;min-height:40px;border-bottom:1px solid var(--line)}
@@ -84,11 +85,10 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <select id="kind" aria-label="סוג הקובץ"></select>
 <select id="folder" aria-label="תיקייה"></select>
 <select id="since" aria-label="תאריך"><option value="0">כל התאריכים</option><option value="7">בשבוע האחרון</option><option value="31">בחודש האחרון</option><option value="366">בשנה האחרונה</option></select>
-<select id="sort" aria-label="סדר התוצאות"><option value="best">המתאימים ביותר</option><option value="new">מהחדש לישן</option><option value="old">מהישן לחדש</option><option value="name">לפי שם</option></select>
 </div>
 </header>
 <main>
-<section id="side"><div id="head"><div id="told" role="status"></div><button id="copy" hidden>העתקת הרשימה</button></div><div id="hits" role="listbox" aria-label="תוצאות" tabindex="0"></div></section>
+<section id="side"><div id="head"><div id="told" role="status"></div><select id="sort" aria-label="סדר התוצאות"><option value="best">המתאימים ביותר</option><option value="new">מהחדש לישן</option><option value="old">מהישן לחדש</option><option value="name">לפי שם</option></select><button id="copy" hidden>העתקת הרשימה</button></div><div id="hits" role="listbox" aria-label="תוצאות" tabindex="0"></div></section>
 <section id="view">
 <div class="row" id="bar" hidden>
 <div id="title"></div><span id="which"></span>
