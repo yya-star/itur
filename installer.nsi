@@ -5,7 +5,7 @@ Unicode true
 !include LogicLib.nsh
 ; The check on GitHub gives the version of Cargo.toml.
 !ifndef VERSION
-  !define VERSION "0.3.0"
+  !define VERSION "0.3.1"
 !endif
 !ifndef EXE
   !define EXE "target\release\itur.exe"

@@ -22,11 +22,24 @@ header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 1
 #options{margin-top:9px;color:var(--dim);font-size:13.5px;gap:8px 12px}
 #options label{display:flex;align-items:center;gap:5px;cursor:pointer}
 #kind,#folder,#since{max-width:132px}
-#sort{font-size:13px;padding:2px 5px}
+#sort{font-size:13px;padding:2px 5px;max-width:112px}
 main{flex:1;display:flex;min-height:0}
-#side{width:44%;min-width:290px;display:flex;flex-direction:column;border-inline-end:1px solid var(--line)}
-#head{display:flex;align-items:center;gap:8px;padding:5px 16px;min-height:40px;border-bottom:1px solid var(--line)}
-#told{flex:1;color:var(--dim);font-size:14px}
+#side,#lines{display:flex;flex-direction:column;flex:none;min-width:190px}
+#side{width:var(--side,27%)}
+#lines{width:var(--lines,30%)}
+.two #side{width:var(--wide,44%)}
+.two #lines,.two #grip2{display:none}
+body:not(.two) .snip{display:none}
+.grip{flex:none;width:7px;margin:0 -3px;z-index:1;cursor:col-resize;touch-action:none;background:linear-gradient(var(--line),var(--line)) center/1px 100% no-repeat}
+.grip:hover,.grip:focus-visible{background-color:var(--soft)}
+#linestold{padding:5px 16px;min-height:40px;display:flex;align-items:center;color:var(--dim);font-size:14px;border-bottom:1px solid var(--line)}
+#rows{flex:1;overflow:auto}
+.line{padding:8px 14px;border-bottom:1px solid var(--line);cursor:pointer;font-size:14.5px;unicode-bidi:plaintext;text-align:start;overflow-wrap:anywhere}
+.line:hover{background:var(--card)}
+.line[aria-selected=true]{background:var(--soft);box-shadow:inset -3px 0 var(--main)}
+.line small{display:block}
+#head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 12px;min-height:40px;border-bottom:1px solid var(--line)}
+#told{flex:1 1 90px;color:var(--dim);font-size:14px}
 #copy{font-size:13px;padding:2px 9px}
 #hits{flex:1;overflow:auto;padding:8px}
 .hit{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 13px;margin-bottom:7px;cursor:pointer}
@@ -38,8 +51,8 @@ main{flex:1;display:flex;min-height:0}
 mark{background:var(--mark);color:inherit;border-radius:3px;padding:0 1px}
 mark.now{background:var(--now)}
 #view{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--card)}
-#bar{padding:8px 16px;gap:7px;border-bottom:1px solid var(--line)}
-#bar button{font-size:14px;padding:4px 9px}
+#bar{padding:8px 12px;gap:6px;border-bottom:1px solid var(--line)}
+#bar button{font-size:13.5px;padding:4px 8px}
 #which{font-size:14px;white-space:nowrap}
 #title{font-weight:600;flex:1 0 0;min-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #text{flex:1;overflow:auto;padding:18px 26px;font-size:var(--size);line-height:1.75;white-space:pre-wrap;unicode-bidi:plaintext;text-align:start;overflow-wrap:anywhere}
@@ -88,12 +101,15 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 </div>
 </header>
 <main>
-<section id="side"><div id="head"><div id="told" role="status"></div><select id="sort" aria-label="סדר התוצאות"><option value="best">המתאימים ביותר</option><option value="new">מהחדש לישן</option><option value="old">מהישן לחדש</option><option value="name">לפי שם</option></select><button id="copy" hidden>העתקת הרשימה</button></div><div id="hits" role="listbox" aria-label="תוצאות" tabindex="0"></div></section>
+<section id="side"><div id="head"><div id="told" role="status"></div><select id="sort" aria-label="סדר התוצאות"><option value="best">המתאימים ביותר</option><option value="new">מהחדש לישן</option><option value="old">מהישן לחדש</option><option value="name">לפי שם</option></select><button id="copy" title="העתקת רשימת הקבצים" hidden>העתקה</button></div><div id="hits" role="listbox" aria-label="תוצאות" tabindex="0"></div></section>
+<div class="grip" id="grip1" role="separator" aria-orientation="vertical" aria-label="רוחב רשימת הקבצים" tabindex="0"></div>
+<section id="lines"><div id="linestold"></div><div id="rows" role="listbox" aria-label="השורות שנמצאו בקובץ" tabindex="0"></div></section>
+<div class="grip" id="grip2" role="separator" aria-orientation="vertical" aria-label="רוחב רשימת השורות" tabindex="0"></div>
 <section id="view">
 <div class="row" id="bar" hidden>
 <div id="title"></div><span id="which"></span>
-<button id="prev" title="Shift+F3">הקודם</button><button id="next" title="F3">הבא</button>
-<button id="open" class="main" title="Ctrl+Enter">פתיחה</button><button id="show">הצגה בתיקייה</button><button id="here" title="חיפוש רק בתיקייה של המסמך הזה">רק בתיקייה זו</button>
+<button id="prev" title="המקום הקודם (Shift+F3)" aria-label="הקודם">▲</button><button id="next" title="המקום הבא (F3)" aria-label="הבא">▼</button>
+<button id="open" class="main" title="Ctrl+Enter">פתיחה</button><button id="show" title="פתיחת התיקייה, כשהקובץ מסומן בה">בתיקייה</button><button id="here" title="חיפוש רק בתיקייה של המסמך הזה">רק בתיקייה זו</button>
 </div>
 <div id="text" tabindex="0"><div class="empty">בחירת תוצאה תציג כאן את המסמך</div></div>
 </section>
@@ -110,6 +126,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 
 <dialog id="settingsbox"><h2>הגדרות</h2>
 <div class="item"><span>צבעים</span><select id="theme" aria-label="צבעים"><option value="">כמו ב־Windows</option><option value="light">בהיר</option><option value="dark">כהה</option></select></div>
+<div class="item"><span>חלונות</span><select id="panes" aria-label="חלונות"><option value="3">שלושה: קבצים, שורות ומסמך</option><option value="2">שניים: קבצים עם קטע מהטקסט, ומסמך</option></select></div>
 <div class="item"><span>גודל הטקסט במסמך</span><input id="size" aria-label="גודל הטקסט במסמך" type="number" min="11" max="36" style="width:70px"></div>
 <div class="item"><span>שמירת חיפושים אחרונים</span><input id="keeprecent" aria-label="שמירת חיפושים אחרונים" type="checkbox"></div>
 <div class="item"><span>זיהוי טקסט בסריקות (PDF בלי טקסט)<br><small id="ocrtold"></small></span><input id="ocr" aria-label="זיהוי טקסט בסריקות" type="checkbox"></div>
@@ -278,15 +295,17 @@ async function look(i, still) {
   if (i < 0) {
     shown = null;
     $("bar").hidden = true;
+    rows(null);
     $("text").replaceChildren(el("div", "empty", "בחירת תוצאה תציג כאן את המסמך"));
     return;
   }
   $("hits").querySelectorAll(".hit")[i].scrollIntoView({ block: "nearest" });
-  await load(hits[i].path, 0, mine);
+  await load(hits[i].path, 0, mine, true);
 }
-async function load(path, hit, mine) {
-  const r = await ask("text", { ...asked, path, hit, begins });
+async function load(path, hit, mine, lines) {
+  const r = await ask("text", { ...asked, path, hit, begins, lines: !!lines });
   if (mine !== looking) return;
+  if (lines) rows(r);
   const text = $("text");
   if (r.error) {
     shown = null;
@@ -319,7 +338,35 @@ async function load(path, hit, mine) {
   text.scrollTop = 0;
   stand(r.hit);
 }
+function rows(r) {
+  const list = r?.lines || [];
+  $("linestold").textContent = !r ? "" : list.length ? count(r.total, "מקום אחד", "מקומות") : r.why || (r.error ? "" : "נמצא בשם הקובץ בלבד");
+  $("rows").replaceChildren(
+    ...list.map((l) => {
+      const e = el("div", "line");
+      e.setAttribute("role", "option");
+      e.dataset.hit = l.hit;
+      // A page is named where there are pages.
+      if ((r.kind === 1 || r.kind === SLIDES) && l.page) e.append(el("small", "", `${r.kind === SLIDES ? "שקופית" : "עמוד"} ${l.page}`));
+      pieces(l.pieces.map((t) => t.replace(/\s+/g, " ")), e);
+      e.onclick = () => go(l.hit);
+      return e;
+    }),
+  );
+  if (list.length === 400) $("rows").append(el("div", "empty", "מוצגות 400 השורות הראשונות. אל השאר אפשר להגיע ב־F3"));
+  $("rows").scrollTop = 0;
+}
+function mark(n) {
+  let now = null;
+  for (const e of $("rows").querySelectorAll(".line")) {
+    e.setAttribute("aria-selected", "false");
+    if (+e.dataset.hit <= n) now = e;
+  }
+  now?.setAttribute("aria-selected", "true");
+  now?.scrollIntoView({ block: "nearest" });
+}
 function stand(n) {
+  mark(n);
   const marks = $("text").querySelectorAll("mark");
   marks.forEach((m) => m.classList.remove("now"));
   const m = marks[n - shown.first];
@@ -333,7 +380,10 @@ function stand(n) {
 }
 function step(by) {
   if (!shown || shown.total < 2) return;
-  const n = (shown.hit + by + shown.total) % shown.total;
+  go((shown.hit + by + shown.total) % shown.total);
+}
+function go(n) {
+  if (!shown) return;
   if ($("text").querySelectorAll("mark")[n - shown.first]) stand(n);
   else load(shown.path, n, ++looking);
 }
@@ -406,6 +456,52 @@ $("own").onchange = async () => {
   told(await ask("acronyms", { text: $("own").value }));
   if (asked) search(true);
 };
+// The widths of the panes
+function widths() {
+  const two = prefs.panes === "2" || innerWidth < 900;
+  document.body.classList.toggle("two", two);
+  for (const k of ["side", "lines", "wide"]) {
+    if (prefs.widths?.[k]) document.body.style.setProperty(`--${k}`, `${prefs.widths[k]}%`);
+    else document.body.style.removeProperty(`--${k}`);
+  }
+}
+onresize = widths;
+function grip(id, pane) {
+  const g = $(id);
+  const key = () => (pane === "side" && document.body.classList.contains("two") ? "wide" : pane);
+  const set = (percent) => {
+    prefs.widths = { ...prefs.widths, [key()]: Math.max(15, Math.min(60, percent)) };
+    widths();
+  };
+  const all = () => document.querySelector("main").getBoundingClientRect().width;
+  g.onpointerdown = (e) => {
+    e.preventDefault();
+    g.setPointerCapture(e.pointerId);
+    g.onpointermove = (m) => set(((($(pane).getBoundingClientRect().right - m.clientX) / all()) * 100));
+  };
+  g.onpointerup = g.onpointercancel = () => {
+    if (g.onpointermove) save();
+    g.onpointermove = null;
+  };
+  g.ondblclick = () => {
+    if (prefs.widths) delete prefs.widths[key()];
+    widths();
+    save();
+  };
+  g.onkeydown = (e) => {
+    const by = { ArrowLeft: 2, ArrowRight: -2 }[e.key];
+    if (!by) return;
+    set(($(pane).getBoundingClientRect().width / all()) * 100 + by);
+    save();
+  };
+}
+grip("grip1", "side");
+grip("grip2", "lines");
+$("panes").onchange = () => {
+  prefs.panes = $("panes").value;
+  widths();
+  save();
+};
 $("theme").onchange = () => {
   prefs.theme = $("theme").value;
   paint();
@@ -429,6 +525,7 @@ $("anew").onclick = async () => {
 };
 $("settings").onclick = () => {
   $("theme").value = prefs.theme || "";
+  $("panes").value = prefs.panes || "3";
   $("size").value = prefs.size || 16;
   $("keeprecent").checked = prefs.recent !== false;
   $("own").value = state?.acronyms || "";
@@ -497,6 +594,7 @@ function told(s) {
     for (const k of CHOICES) if (prefs.find?.[k]) $(k).value = prefs.find[k];
     near();
     paint();
+    widths();
     recent();
   }
   $("count").textContent = count(s.documents, "מסמך אחד באינדקס", "מסמכים באינדקס");
@@ -561,6 +659,11 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (inQuery || $("hits").contains(e.target)) && hits.length) {
     e.preventDefault();
     look(Math.max(0, Math.min(hits.length - 1, picked + (e.key === "ArrowDown" ? 1 : -1))));
+  } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && $("rows").contains(e.target)) {
+    e.preventDefault();
+    const now = $("rows").querySelector("[aria-selected=true]");
+    const next = e.key === "ArrowDown" ? now?.nextElementSibling : now?.previousElementSibling;
+    if (next?.dataset.hit) go(+next.dataset.hit);
   } else if (e.key === "F3") {
     e.preventDefault();
     step(e.shiftKey ? -1 : 1);
@@ -579,6 +682,7 @@ document.addEventListener("keydown", (e) => {
 });
 kinds();
 paint();
+widths();
 watch();
 </script>
 </body>

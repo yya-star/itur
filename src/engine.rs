@@ -390,7 +390,13 @@ impl Engine {
         }
         let first = marks.partition_point(|m| m.0 < a);
         let within = &marks[first..marks.partition_point(|m| m.1 <= b).max(first)];
+        let lines = if msg["lines"] == true {
+            lines(body, &marks)
+        } else {
+            Value::Null
+        };
         Ok(json!({
+            "lines": lines,
             "name": text(&d, f.name),
             "kind": number(&d, f.kind),
             "why": text(&d, f.why),
@@ -542,6 +548,36 @@ fn cut(body: &str, a: usize, b: usize, marks: &[(usize, usize)]) -> Value {
         at = *y
     }
     out.push(&body[at..b]);
+    json!(out)
+}
+/// The places in a text, each with a few words around it. Places that are close
+/// to one another are in one line. `hit` is the number of the first of them.
+fn lines(body: &str, marks: &[(usize, usize)]) -> Value {
+    const MOST: usize = 400;
+    const BEFORE: usize = 90;
+    const AFTER: usize = 170;
+    let space = |c: char| c.is_whitespace();
+    let (mut out, mut i, mut last) = (vec![], 0, 0);
+    while i < marks.len() && out.len() < MOST {
+        let (x, y) = marks[i];
+        // Not into the words of the line before, and not in the middle of a word.
+        let mut a = edge(body, x.saturating_sub(BEFORE)).max(last);
+        if a > last {
+            a += body[a..x].find(space).unwrap_or(0)
+        }
+        let mut b = edge(body, (y + AFTER).min(body.len()));
+        if b < body.len() {
+            b = y + body[y..b].rfind(space).unwrap_or(b - y)
+        }
+        let n = marks[i..].partition_point(|m| m.1 <= b).max(1);
+        out.push(json!({
+            "hit": i,
+            "page": 1 + body[..x].matches('\u{c}').count(),
+            "pieces": cut(body, a, b, &marks[i..i + n]),
+        }));
+        last = b;
+        i += n
+    }
     json!(out)
 }
 /// A few lines around a word, by its number in the text, and where they begin.

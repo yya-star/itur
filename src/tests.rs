@@ -279,6 +279,16 @@ fn long_documents_are_shown_in_parts() {
         )
     };
     let (a, c) = (get(0), get(2));
+    let all = ask(
+        &e,
+        json!({"op":"text","path":p.docs().join("a.txt"),"q":"מטרה","lines":true}),
+    );
+    let lines = all["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 3);
+    for (i, l) in lines.iter().enumerate() {
+        assert_eq!((&l["hit"], &l["pieces"][1]), (&json!(i), &json!("מטרה")));
+        assert!(l["pieces"][2].as_str().unwrap().len() < 400);
+    }
     assert_eq!(
         (&a["total"], &a["first"], &a["before"]),
         (&json!(3), &json!(0), &json!(false))
