@@ -39,17 +39,30 @@ const PROGRAM: &str = if cfg!(windows) {
 
 /// `itur --scan-page FILE NUMBER`: writes the page as a picture, in shades of
 /// grey. A damaged file ends this run only.
+///
+/// `itur --draw-page FILE NUMBER SCALE` writes it as it looks, as PNG, and
+/// `itur --pages FILE` the sizes of all the pages.
 pub fn serve() -> bool {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() != Some(std::ffi::OsStr::new("--scan-page")) {
+    let what = args.next().unwrap_or_default();
+    let what = what.to_string_lossy().into_owned();
+    if !matches!(&what[..], "--scan-page" | "--draw-page" | "--pages") {
         return false;
     }
     let path = PathBuf::from(args.next().unwrap_or_default());
     let page = args.next().and_then(|n| n.to_str()?.parse().ok());
+    let scale = args.next().and_then(|n| n.to_str()?.parse().ok());
     std::panic::set_hook(Box::new(|_| {}));
     let work = std::thread::Builder::new()
         .stack_size(64 << 20)
-        .spawn(move || draw(std::fs::read(path).ok()?, page?))
+        .spawn(move || {
+            let pdf = std::fs::read(path).ok()?;
+            match &what[..] {
+                "--scan-page" => draw(pdf, page?),
+                "--draw-page" => render(pdf, page?, scale)?.into_png().ok(),
+                _ => sizes(pdf),
+            }
+        })
         .ok()
         .and_then(|t| t.join().ok())
         .flatten();
@@ -59,8 +72,26 @@ pub fn serve() -> bool {
     }
     true
 }
-/// A page as a PGM picture.
-fn draw(pdf: Vec<u8>, page: usize) -> Option<Vec<u8>> {
+fn sizes(pdf: Vec<u8>) -> Option<Vec<u8>> {
+    let pdf = hayro::hayro_syntax::Pdf::new(pdf).ok()?;
+    let all: Vec<_> = pdf.pages().iter().map(|p| p.render_dimensions()).collect();
+    Some(json!(all).to_string().into_bytes())
+}
+/// The sizes of the pages of a PDF file, in points.
+pub fn pages(file: &Path) -> Result<Vec<(f32, f32)>> {
+    let mut c = Command::new(std::env::current_exe()?);
+    c.arg("--pages").arg(file);
+    let out = run(c, vec![]).ok_or("קובץ ה־PDF פגום")?;
+    Ok(serde_json::from_slice(&out)?)
+}
+/// A page of a PDF file as a PNG picture, so many dots to a point.
+pub fn picture(file: &Path, page: usize, scale: f32) -> Result<Vec<u8>> {
+    let mut c = Command::new(std::env::current_exe()?);
+    c.arg("--draw-page").arg(file);
+    c.args([page.to_string(), scale.to_string()]);
+    run(c, vec![]).ok_or_else(|| "לא ניתן להציג את העמוד".into())
+}
+fn render(pdf: Vec<u8>, page: usize, scale: Option<f32>) -> Option<hayro::vello_cpu::Pixmap> {
     use hayro::{
         hayro_interpret::InterpreterSettings, hayro_syntax::Pdf, vello_cpu::color::palette::css,
         PixmapSettings, RenderCache, RenderSettings,
@@ -69,8 +100,8 @@ fn draw(pdf: Vec<u8>, page: usize) -> Option<Vec<u8>> {
     let page = pdf.pages().get(page)?;
     let (w, h) = page.render_dimensions();
     let long = w.max(h).max(1.0);
-    let scale = (300.0 / 72.0f32).min(LONGEST / long);
-    let map = hayro::render(
+    let scale = scale.unwrap_or(300.0 / 72.0).min(LONGEST / long);
+    Some(hayro::render(
         page,
         &RenderCache::new(),
         &InterpreterSettings::default(),
@@ -80,7 +111,11 @@ fn draw(pdf: Vec<u8>, page: usize) -> Option<Vec<u8>> {
             y_scale: scale,
             bg_color: css::WHITE,
         },
-    );
+    ))
+}
+/// A page as a PGM picture.
+fn draw(pdf: Vec<u8>, page: usize) -> Option<Vec<u8>> {
+    let map = render(pdf, page, None)?;
     let mut out = format!("P5\n{} {}\n255\n", map.width(), map.height()).into_bytes();
     out.extend(
         map.data_as_u8_slice().chunks_exact(4).map(|c| {
@@ -90,7 +125,7 @@ fn draw(pdf: Vec<u8>, page: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 /// Runs a program to its end, or for as long as there is patience.
-fn run(mut c: Command, input: Vec<u8>) -> Option<Vec<u8>> {
+pub fn run(mut c: Command, input: Vec<u8>) -> Option<Vec<u8>> {
     c.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

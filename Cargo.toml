@@ -1,6 +1,6 @@
 [package]
 name="itur"
-version="0.3.1"
+version="0.4.0"
 edition="2021"
 description="חיפוש מהיר בתוכן המסמכים שבמחשב, בעברית"
 [dependencies]
@@ -19,6 +19,13 @@ calamine="0.41"
 cfb="0.17"
 # Draws the pages of scans, for reading the letters in them.
 hayro="0.10"
+base64="0.22"
+# Lays out and draws Word documents as they look in Word.
+wordcraft-doc={git="https://github.com/storytold/wordcraft",tag="v0.22.0"}
+wordcraft-docx={git="https://github.com/storytold/wordcraft",tag="v0.22.0"}
+wordcraft-docbin={git="https://github.com/storytold/wordcraft",tag="v0.22.0"}
+wordcraft-layout={git="https://github.com/storytold/wordcraft",tag="v0.22.0"}
+wordcraft-render={git="https://github.com/storytold/wordcraft",tag="v0.22.0"}
 # Tells when files change.
 notify="8"
 [target.'cfg(windows)'.dependencies]

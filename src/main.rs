@@ -6,6 +6,7 @@ mod files;
 mod find;
 mod hebrew;
 mod index;
+mod look;
 mod ocr;
 mod office;
 mod pdf;

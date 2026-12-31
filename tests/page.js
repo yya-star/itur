@@ -21,6 +21,8 @@ fs.mkdirSync(path.join(docs, "ישן"));
 put("ישן/תות.txt", "תות אדום");
 put("תותים.txt", "תותים בסלסלה");
 fs.copyFileSync(path.join(__dirname, "data/office/c.pptx"), path.join(docs, "מצגת.pptx"));
+fs.copyFileSync(path.join(__dirname, "data/pdf/mixed.pdf"), path.join(docs, "עמודים.pdf"));
+put("פגום.doc", "<p>דף אינטרנט בשם אחר, עם רימונים</p>");
 for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `מסמך ${i} עם אבטיח`);
 
 (async () => {
@@ -57,7 +59,7 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
   const shot = (n) => pictures && page.screenshot({ path: path.join(pictures, n + ".png") });
   try {
     await page.getByRole("button", { name: "בחירת תיקייה" }).click();
-    await page.getByText("55 מסמכים באינדקס").waitFor();
+    await page.getByText("57 מסמכים באינדקס").waitFor();
     await page.locator("#q").fill("שולחן");
     await list(["שולחן קטן.txt", "הלכות שבת.txt"], "prefixes are on at first");
     // Three panes: the files, the lines of the one that was chosen, and its text.
@@ -126,6 +128,33 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     await page.locator("#hits").evaluate((h) => (h.scrollTop = h.scrollHeight));
     await page.waitForFunction(() => document.querySelectorAll(".hit").length === 45);
     assert.equal(new Set(await names()).size, 45, "each result once");
+    // A Word document as it looks, with the places marked on its pages.
+    fs.copyFileSync(path.join(__dirname, "data/look.docx"), path.join(docs, "מעוצב.docx"));
+    await page.getByText("58 מסמכים באינדקס").waitFor();
+    await page.locator("#q").fill("שולחן עץ");
+    await list(["מעוצב.docx"]);
+    await page.locator(".sheet img").first().waitFor();
+    assert.equal(await page.locator(".sheet").count(), 2);
+    const now = page.locator("i.now").first();
+    const [m, v] = [await now.boundingBox(), await page.locator("#text").boundingBox()];
+    assert(m.width > 5 && m.y > v.y && m.y + m.height < v.y + v.height, "the place is in view");
+    assert(!(await page.locator("#rows").textContent()).includes("\ufffc"));
+    await shot("look");
+    const wide = (await page.locator(".sheet").first().boundingBox()).width;
+    await page.locator("#more1").click();
+    assert((await page.locator(".sheet").first().boundingBox()).width > wide * 1.2);
+    await page.locator("#less").click();
+    await page.locator("#as").click();
+    await page.locator("#text mark").first().waitFor();
+    assert.equal(await page.locator(".sheet").count(), 0, "the text alone");
+    await page.locator("#as").click();
+    await page.locator(".sheet img").first().waitFor();
+    await page.locator("#q").fill("רימונים");
+    await page.getByText("ולכן מוצג הטקסט").waitFor();
+    await page.locator("#names").check();
+    await page.locator("#q").fill("עמודים");
+    await page.locator(".sheet img").first().waitFor();
+    await page.locator("#names").uncheck();
     await page.locator("#q").fill("בננות");
     await page.waitForFunction(() => document.querySelectorAll(".hit").length === 2);
     await page.locator("#once").check();
@@ -182,6 +211,7 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     assert(await page.locator(".snip").first().isVisible(), "two panes, as was chosen");
     assert(!(await page.locator("#lines").isVisible()));
     await shot("dark");
+    fs.rmSync(path.join(docs, "מעוצב.docx"));
     await page.locator("#q").fill("");
     await page.getByText("אפשר להתחיל להקליד").waitFor();
     assert.deepStrictEqual(errors, []);

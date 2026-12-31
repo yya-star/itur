@@ -1,11 +1,13 @@
 // What the page asks for, and the answers. One request and one answer, in JSON.
 use crate::{
     acronyms::Acronyms,
+    files,
     files::Kind,
     find::{self, Found, Hit, Limits, Plan},
     hebrew,
     index::{self, Job, Places, Store, NAMES},
-    Result,
+    look::{self, Look},
+    ocr, Result,
 };
 use serde_json::{json, Value};
 use std::{
@@ -34,6 +36,7 @@ pub struct Engine {
     store: Store,
     last: Mutex<Option<Last>>,
     acronyms: Mutex<Arc<Acronyms>>,
+    look: Mutex<Option<Look>>,
 }
 /// Where the program keeps its own files.
 pub fn home() -> PathBuf {
@@ -67,6 +70,7 @@ impl Engine {
             dir,
             acronyms: Mutex::new(Arc::new(own_acronyms(&settings))),
             settings: Mutex::new(settings),
+            look: Mutex::new(None),
             store,
             last: Mutex::new(None),
         })
@@ -87,6 +91,8 @@ impl Engine {
             "state" => self.state(),
             "search" => self.search(msg),
             "text" => self.text(msg),
+            "look" => self.look(msg),
+            "page" => self.page(msg),
             "add" => self.add(Path::new(path()?)),
             "remove" => {
                 let gone = Path::new(path()?);
@@ -374,6 +380,59 @@ impl Engine {
         }
         Ok(json!({"paths":paths,"total":l.found.hits.len()}))
     }
+    /// The pages of a document as they look, with the places that were found.
+    fn look(&self, msg: &Value) -> Result<Value> {
+        let f = &self.store.fields;
+        let d = self.store.document(msg["path"].as_str().unwrap_or(""))?;
+        let path = PathBuf::from(text(&d, f.path));
+        let plans = self.plans(msg, msg["begins"] == true);
+        let ext = files::extension(&path);
+        let mut out = if ext == "pdf" {
+            let body = text(&d, f.text);
+            let marks = marks(&plans, body);
+            let lines = lines(body, &marks);
+            let page = |at: usize| body[..at].matches('\u{c}').count();
+            let hits: Vec<_> = marks
+                .iter()
+                .map(|m| json!({"page":page(m.0),"rects":[]}))
+                .collect();
+            let pages = ocr::pages(&path)?;
+            json!({"pages":pages,"hits":hits,"lines":lines,"total":marks.len()})
+        } else if look::can(&ext) {
+            let mut last = self.look.lock().unwrap();
+            let mark = stamp(&path)?;
+            if last
+                .as_ref()
+                .is_none_or(|l| l.path != path || l.mark != mark)
+            {
+                *last = None;
+                *last = Some(Look::open(&path, mark)?)
+            }
+            last.as_ref().ok_or("")?.found(&plans)
+        } else {
+            return Err("אין תצוגה כמו במקור לסוג הזה".into());
+        };
+        out["name"] = json!(text(&d, f.name));
+        out["kind"] = json!(number(&d, f.kind));
+        out["why"] = json!(text(&d, f.why));
+        Ok(out)
+    }
+    /// One page as a picture.
+    fn page(&self, msg: &Value) -> Result<Value> {
+        use base64::Engine as _;
+        let path = msg["path"].as_str().unwrap_or("");
+        let n = msg["n"].as_u64().unwrap_or(0) as usize;
+        let scale = msg["scale"].as_f64().unwrap_or(1.5).clamp(0.3, 5.0) as f32;
+        let png = if files::extension(Path::new(path)) == "pdf" {
+            self.store.document(path)?;
+            ocr::picture(Path::new(path), n, scale)?
+        } else {
+            let last = self.look.lock().unwrap();
+            let look = last.as_ref().filter(|l| l.path == Path::new(path));
+            look.ok_or("המסמך הוחלף")?.page(n, scale)?
+        };
+        Ok(json!({"png": base64::engine::general_purpose::STANDARD.encode(png)}))
+    }
     /// The text of a document with the places that were found in it, or a part
     /// of a long one around place number `hit`.
     fn text(&self, msg: &Value) -> Result<Value> {
@@ -481,6 +540,12 @@ fn order(found: &mut Found, s: &Searcher, by: &str) -> Result<()> {
     }
     Ok(())
 }
+/// The size and the time of a file.
+fn stamp(p: &Path) -> Result<(u64, u64)> {
+    let m = std::fs::metadata(p)?;
+    let time = m.modified()?.duration_since(std::time::UNIX_EPOCH)?;
+    Ok((m.len(), time.as_millis() as u64))
+}
 /// The nearest place at which a letter begins.
 fn edge(s: &str, mut i: usize) -> usize {
     while !s.is_char_boundary(i) {
@@ -502,7 +567,7 @@ fn once(hits: &mut Vec<Hit>) {
 }
 /// The places in a text that answer any of the plans, in bytes. Words that
 /// stand one after the other are one place.
-fn marks(plans: &[Plan], body: &str) -> Vec<(usize, usize)> {
+pub fn marks(plans: &[Plan], body: &str) -> Vec<(usize, usize)> {
     let mut at: Vec<u32> = vec![];
     let mut add = |l: Vec<Vec<find::Place>>| at.extend(l.into_iter().flatten().map(|p| p.0));
     let all: Vec<_> = plans.iter().map(|p| index::places(p, body)).collect();
@@ -552,7 +617,7 @@ fn cut(body: &str, a: usize, b: usize, marks: &[(usize, usize)]) -> Value {
 }
 /// The places in a text, each with a few words around it. Places that are close
 /// to one another are in one line. `hit` is the number of the first of them.
-fn lines(body: &str, marks: &[(usize, usize)]) -> Value {
+pub fn lines(body: &str, marks: &[(usize, usize)]) -> Value {
     const MOST: usize = 400;
     const BEFORE: usize = 90;
     const AFTER: usize = 170;
@@ -568,6 +633,13 @@ fn lines(body: &str, marks: &[(usize, usize)]) -> Value {
         let mut b = edge(body, (y + AFTER).min(body.len()));
         if b < body.len() {
             b = y + body[y..b].rfind(space).unwrap_or(b - y)
+        }
+        // One line is not of two pages.
+        if let Some(p) = body[a..x].rfind('\u{c}') {
+            a += p + 1
+        }
+        if let Some(p) = body[y..b].find('\u{c}') {
+            b = y + p
         }
         let n = marks[i..].partition_point(|m| m.1 <= b).max(1);
         out.push(json!({

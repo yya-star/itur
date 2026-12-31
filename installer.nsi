@@ -5,7 +5,7 @@ Unicode true
 !include LogicLib.nsh
 ; The check on GitHub gives the version of Cargo.toml.
 !ifndef VERSION
-  !define VERSION "0.3.1"
+  !define VERSION "0.4.0"
 !endif
 !ifndef EXE
   !define EXE "target\release\itur.exe"
@@ -65,6 +65,9 @@ Section "איתור" Main
   Call WaitClosed
   SetOutPath "$INSTDIR"
   File "/oname=Itur.exe" "${EXE}"
+  SetOutPath "$INSTDIR\licenses"
+  File "licenses\*.txt"
+  SetOutPath "$INSTDIR"
   ; Tesseract, which reads the letters in scans.
   !ifdef OCR
     SetOutPath "$INSTDIR\ocr"
@@ -106,6 +109,7 @@ SectionEnd
 Section "Uninstall"
   Call un.WaitClosed
   Delete "$INSTDIR\Itur.exe"
+  RMDir /r "$INSTDIR\licenses"
   RMDir /r "$INSTDIR\ocr"
   Delete "$INSTDIR\Uninstall.exe"
   ; The index is made of the documents and can be made again. The choices of

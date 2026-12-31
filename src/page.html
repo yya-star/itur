@@ -56,6 +56,12 @@ mark.now{background:var(--now)}
 #which{font-size:14px;white-space:nowrap}
 #title{font-weight:600;flex:1 0 0;min-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #text{flex:1;overflow:auto;padding:18px 26px;font-size:var(--size);line-height:1.75;white-space:pre-wrap;unicode-bidi:plaintext;text-align:start;overflow-wrap:anywhere}
+#as[aria-pressed=true]{background:var(--soft);border-color:var(--main)}
+#text.look{padding:12px;background:var(--bg);white-space:normal;text-align:center}
+.sheet{position:relative;margin:0 auto 12px;background:#fff;box-shadow:0 1px 5px #0004;direction:ltr}
+.sheet img{display:block;width:100%;height:100%}
+.sheet i{position:absolute;background:#ffd84d;mix-blend-mode:multiply;border-radius:2px}
+.sheet i.now{background:#ff9a2e}
 .page{display:block;margin:16px 0;border-top:1px dashed var(--line);color:var(--dim);font-size:13px;user-select:none}
 .empty{color:var(--dim);text-align:center;padding:44px 24px;white-space:normal}
 .empty button{margin-top:14px}
@@ -108,6 +114,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <section id="view">
 <div class="row" id="bar" hidden>
 <div id="title"></div><span id="which"></span>
+<button id="as" aria-pressed="false" title="המסמך כמו שהוא נראה, או הטקסט שלו בלבד">כמו במקור</button><button id="less" title="הקטנה" aria-label="הקטנה">−</button><button id="more1" title="הגדלה" aria-label="הגדלה">+</button>
 <button id="prev" title="המקום הקודם (Shift+F3)" aria-label="הקודם">▲</button><button id="next" title="המקום הבא (F3)" aria-label="הבא">▼</button>
 <button id="open" class="main" title="Ctrl+Enter">פתיחה</button><button id="show" title="פתיחת התיקייה, כשהקובץ מסומן בה">בתיקייה</button><button id="here" title="חיפוש רק בתיקייה של המסמך הזה">רק בתיקייה זו</button>
 </div>
@@ -296,17 +303,34 @@ async function look(i, still) {
     shown = null;
     $("bar").hidden = true;
     rows(null);
+    seen.disconnect();
+    $("text").classList.remove("look");
     $("text").replaceChildren(el("div", "empty", "בחירת תוצאה תציג כאן את המסמך"));
     return;
   }
   $("hits").querySelectorAll(".hit")[i].scrollIntoView({ block: "nearest" });
   await load(hits[i].path, 0, mine, true);
 }
+const LOOKS = /\.(docx|docm|dotx|dotm|doc|dot|pdf)$/i;
 async function load(path, hit, mine, lines) {
+  const can = LOOKS.test(path);
+  $("as").hidden = !can;
+  $("as").setAttribute("aria-pressed", String(prefs.look !== false));
+  $("less").hidden = $("more1").hidden = !can || prefs.look === false;
+  let sorry = "";
+  if (can && prefs.look !== false) {
+    const r = await ask("look", { ...asked, path, begins });
+    if (mine !== looking) return;
+    if (!r.error && r.pages.length) return sheets(path, r, hit);
+    sorry = "לא ניתן להציג את המסמך כמו במקור, ולכן מוצג הטקסט שלו";
+    $("less").hidden = $("more1").hidden = true;
+  }
   const r = await ask("text", { ...asked, path, hit, begins, lines: !!lines });
   if (mine !== looking) return;
   if (lines) rows(r);
   const text = $("text");
+  seen.disconnect();
+  text.classList.remove("look");
   if (r.error) {
     shown = null;
     $("bar").hidden = true;
@@ -335,9 +359,102 @@ async function load(path, hit, mine, lines) {
   text.replaceChildren(all);
   // Of a scan there is a text, and a word on where it came from.
   if (r.why) r.pieces.join("").trim() ? text.prepend(el("div", "note", r.why)) : text.replaceChildren(el("div", "empty", r.why));
+  if (sorry && !r.why) text.prepend(el("div", "note", sorry));
   text.scrollTop = 0;
   stand(r.hit);
 }
+// The pages of a document. A page is drawn when it comes near, and let go when
+// it is far.
+const seen = new IntersectionObserver(
+  (list) => {
+    for (const e of list) {
+      const s = e.target;
+      if (!e.isIntersecting) {
+        s.wanted = false;
+        s.querySelector("img")?.remove();
+      } else if (!s.wanted) {
+        s.wanted = true;
+        draw(s);
+      }
+    }
+  },
+  { root: $("text"), rootMargin: "900px 0px" },
+);
+async function draw(s) {
+  const path = shown?.path, wide = s.clientWidth;
+  const r = await ask("page", { path, n: s.n, scale: (wide * devicePixelRatio) / s.w });
+  if (!s.isConnected || !s.wanted || s.clientWidth !== wide) return;
+  if (r.error) return;
+  const i = el("img");
+  i.alt = `עמוד ${s.n + 1}`;
+  i.src = "data:image/png;base64," + r.png;
+  s.querySelector("img")?.remove();
+  s.prepend(i);
+}
+function sheets(path, r, hit) {
+  rows(r);
+  const text = $("text");
+  seen.disconnect();
+  shown = { path, ...r, first: 0, hit };
+  $("bar").hidden = false;
+  $("title").textContent = r.name;
+  $("title").title = path;
+  text.classList.add("look");
+  const all = r.pages.map(([w, h], n) => {
+    const s = el("div", "sheet");
+    Object.assign(s, { n, w, h });
+    return s;
+  });
+  r.hits.forEach((h, n) => {
+    for (const [page, x, y, w, high] of h.rects) {
+      const i = el("i");
+      i.dataset.hit = n;
+      i.style.cssText = `left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${high * 100}%`;
+      all[page]?.append(i);
+    }
+  });
+  text.replaceChildren(...all);
+  size();
+  text.scrollTop = 0;
+  all.forEach((s) => seen.observe(s));
+  if (r.total) stand(Math.min(hit, r.total - 1));
+  else {
+    $("which").textContent = "";
+    $("prev").disabled = $("next").disabled = true;
+  }
+}
+// As wide as the pane, times what was asked for.
+function size() {
+  const wide = Math.max(200, $("text").clientWidth - 24) * (prefs.zoom || 1);
+  for (const s of $("text").querySelectorAll(".sheet")) {
+    s.style.width = `${wide}px`;
+    s.style.height = `${(wide * s.h) / s.w}px`;
+  }
+}
+function resize() {
+  if (!shown?.pages) return;
+  const t = $("text"), at = t.scrollTop / t.scrollHeight;
+  size();
+  t.scrollTop = at * t.scrollHeight;
+  for (const s of t.querySelectorAll(".sheet")) if (s.wanted) draw(s);
+}
+let later = 0;
+new ResizeObserver(() => {
+  clearTimeout(later);
+  later = setTimeout(resize, 150);
+}).observe($("text"));
+function zoom(by) {
+  prefs.zoom = Math.max(0.5, Math.min(4, (prefs.zoom || 1) * by));
+  resize();
+  save();
+}
+$("more1").onclick = () => zoom(1.25);
+$("less").onclick = () => zoom(0.8);
+$("as").onclick = () => {
+  prefs.look = prefs.look === false;
+  save();
+  if (shown) load(shown.path, shown.hit, ++looking, true);
+};
 function rows(r) {
   const list = r?.lines || [];
   $("linestold").textContent = !r ? "" : list.length ? count(r.total, "מקום אחד", "מקומות") : r.why || (r.error ? "" : "נמצא בשם הקובץ בלבד");
@@ -347,8 +464,9 @@ function rows(r) {
       e.setAttribute("role", "option");
       e.dataset.hit = l.hit;
       // A page is named where there are pages.
-      if ((r.kind === 1 || r.kind === SLIDES) && l.page) e.append(el("small", "", `${r.kind === SLIDES ? "שקופית" : "עמוד"} ${l.page}`));
-      pieces(l.pieces.map((t) => t.replace(/\s+/g, " ")), e);
+      if ((r.pages || r.kind === 1 || r.kind === SLIDES) && l.page) e.append(el("small", "", `${r.kind === SLIDES ? "שקופית" : "עמוד"} ${l.page}`));
+      // Notes and pictures stand in the text as one sign.
+      pieces(l.pieces.map((t) => t.replace(/\ufffc/g, "").replace(/\s+/g, " ")), e);
       e.onclick = () => go(l.hit);
       return e;
     }),
@@ -367,6 +485,19 @@ function mark(n) {
 }
 function stand(n) {
   mark(n);
+  if (shown.pages) {
+    shown.hit = n;
+    $("which").textContent = `${(n + 1).toLocaleString("he")} מתוך ${shown.total.toLocaleString("he")}`;
+    $("prev").disabled = $("next").disabled = shown.total < 2;
+    const text = $("text");
+    text.querySelectorAll("i.now").forEach((i) => i.classList.remove("now"));
+    const here = text.querySelectorAll(`i[data-hit="${n}"]`);
+    here.forEach((i) => i.classList.add("now"));
+    // Without a place on the page, the page itself.
+    if (here[0]) here[0].scrollIntoView({ block: "center", inline: "center" });
+    else text.querySelectorAll(".sheet")[shown.hits[n].page]?.scrollIntoView({ block: "start" });
+    return;
+  }
   const marks = $("text").querySelectorAll("mark");
   marks.forEach((m) => m.classList.remove("now"));
   const m = marks[n - shown.first];
@@ -384,7 +515,7 @@ function step(by) {
 }
 function go(n) {
   if (!shown) return;
-  if ($("text").querySelectorAll("mark")[n - shown.first]) stand(n);
+  if (shown.pages || $("text").querySelectorAll("mark")[n - shown.first]) stand(n);
   else load(shown.path, n, ++looking);
 }
 async function outside(op) {
