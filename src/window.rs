@@ -57,13 +57,14 @@ pub fn run() {
                 });
                 let answer = if old {
                     json!({"seq":msg["seq"],"old":true})
-                } else if msg["op"] == "pick" {
+                } else if msg["op"] == "pick" || msg["op"] == "pickskip" {
+                    let op = if msg["op"] == "pick" { "add" } else { "skip" };
                     match rfd::FileDialog::new()
                         .set_title("בחירת תיקייה")
                         .pick_folder()
                     {
                         Some(p) => {
-                            msg["op"] = json!("add");
+                            msg["op"] = json!(op);
                             msg["path"] = json!(p);
                             engine.answer(&msg)
                         }
@@ -110,7 +111,7 @@ pub fn run() {
                     newest.store(msg["seq"].as_u64().unwrap_or(0), SeqCst);
                     search.send(msg)
                 }
-                Some("pick") => pick.send(msg),
+                Some("pick" | "pickskip") => pick.send(msg),
                 _ => other.send(msg),
             };
         })

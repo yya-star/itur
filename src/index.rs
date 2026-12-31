@@ -124,6 +124,17 @@ pub struct Progress {
     /// Folders that were chosen and are not there now.
     pub missing: Vec<PathBuf>,
 }
+/// The folders to read, and those inside them that are not to be read.
+#[derive(Default, Clone)]
+pub struct Places {
+    pub folders: Vec<PathBuf>,
+    pub skip: Vec<PathBuf>,
+}
+impl Places {
+    fn wanted(&self, p: &Path) -> bool {
+        self.folders.iter().any(|r| p.starts_with(r)) && !self.skip.iter().any(|r| p.starts_with(r))
+    }
+}
 pub enum Job {
     /// See that all the folders are as in the index.
     All,
@@ -135,12 +146,12 @@ pub struct Store {
     pub fields: Fields,
     pub reader: IndexReader,
     pub progress: Arc<Mutex<Progress>>,
-    roots: Arc<RwLock<Vec<PathBuf>>>,
+    roots: Arc<RwLock<Places>>,
     jobs: mpsc::Sender<Job>,
 }
 impl Store {
     /// Opens the index in a folder, and begins to bring it up to date.
-    pub fn open(dir: &Path, roots: Vec<PathBuf>) -> Result<Self> {
+    pub fn open(dir: &Path, roots: Places) -> Result<Self> {
         let (schema, fields) = schema();
         std::fs::create_dir_all(dir)?;
         let here = dir.join(format!("index-{VERSION}"));
@@ -219,7 +230,7 @@ impl Store {
         self.progress.lock().unwrap().asked += 1;
         let _ = self.jobs.send(job);
     }
-    pub fn set_roots(&self, roots: Vec<PathBuf>) {
+    pub fn set_roots(&self, roots: Places) {
         *self.roots.write().unwrap() = roots;
         self.ask(Job::All)
     }
@@ -244,7 +255,7 @@ struct Keeper {
     writer: IndexWriter,
     reader: IndexReader,
     progress: Arc<Mutex<Progress>>,
-    roots: Arc<RwLock<Vec<PathBuf>>>,
+    roots: Arc<RwLock<Places>>,
     known: HashMap<String, Mark>,
     watcher: Option<notify::RecommendedWatcher>,
     watched: Vec<PathBuf>,
@@ -344,7 +355,8 @@ impl Keeper {
         Ok(())
     }
     fn all(&mut self) -> Result<()> {
-        let roots = self.roots.read().unwrap().clone();
+        let wanted = self.roots.read().unwrap().clone();
+        let roots = wanted.folders.clone();
         // Watched before they are read, so that no change falls between.
         self.watch(&roots);
         let missing = roots.iter().filter(|r| !r.is_dir()).cloned().collect();
@@ -352,7 +364,7 @@ impl Keeper {
         let gone: Vec<String> = self
             .known
             .keys()
-            .filter(|p| !roots.iter().any(|r| Path::new(p).starts_with(r)))
+            .filter(|p| !wanted.wanted(Path::new(p)))
             .cloned()
             .collect();
         self.forget(&gone);
@@ -406,7 +418,11 @@ impl Keeper {
     }
     /// Brings the index to what the files in some places are now.
     fn sync(&mut self, places: Vec<PathBuf>) -> Result<()> {
-        let roots = self.roots.read().unwrap().clone();
+        let wanted = self.roots.read().unwrap().clone();
+        let roots = &wanted.folders;
+        let mut skip = wanted.skip.clone();
+        // The files of the program itself change with every search.
+        skip.push(self.own.clone());
         let mut seen = vec![];
         let mut unread = vec![];
         let mut looked = vec![];
@@ -416,11 +432,12 @@ impl Keeper {
             };
             // A disk that was taken out is not a deleted folder.
             if !root.is_dir()
-                || (p != *root && (hidden_between(root, &p) || p.starts_with(&self.own)))
+                || (p != *root
+                    && (hidden_between(root, &p) || skip.iter().any(|s| p.starts_with(s))))
             {
                 continue;
             }
-            walk(&p, &self.own, &mut seen, &mut unread);
+            walk(&p, &skip, &mut seen, &mut unread);
             looked.push(p)
         }
         let mut now = HashMap::new();
@@ -484,7 +501,7 @@ impl Keeper {
                             // The folder may have been taken off meanwhile.
                             let wanted = {
                                 let roots = me.roots.read().unwrap();
-                                roots.iter().any(|r| seen.path.starts_with(r))
+                                roots.wanted(&seen.path)
                             };
                             if wanted {
                                 match me.take(key, seen) {
@@ -581,7 +598,7 @@ fn read(path: &Path) -> (State, String, String) {
     }
 }
 /// The files that can be read, in a place and below it.
-fn walk(place: &Path, own: &Path, out: &mut Vec<Seen>, unread: &mut Vec<PathBuf>) {
+fn walk(place: &Path, skip: &[PathBuf], out: &mut Vec<Seen>, unread: &mut Vec<PathBuf>) {
     let Ok(m) = std::fs::symlink_metadata(place) else {
         return;
     };
@@ -609,8 +626,7 @@ fn walk(place: &Path, own: &Path, out: &mut Vec<Seen>, unread: &mut Vec<PathBuf>
                 continue;
             }
             if m.is_dir() {
-                // The files of the program itself change with every search.
-                if path != own {
+                if !skip.contains(&path) {
                     rest.push(path)
                 }
             } else if m.is_file() {

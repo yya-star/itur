@@ -10,6 +10,7 @@ use crate::{
     Result,
 };
 use serde_json::Value;
+use std::sync::LazyLock;
 use tantivy::{
     postings::{Postings, SegmentPostings},
     schema::IndexRecordOption,
@@ -46,12 +47,17 @@ impl Plan {
         let loose = Loose {
             prefix: on("prefix"),
             spelling: on("spelling"),
+            forms: on("forms"),
         };
         let (mut words, mut quoted, mut without) = (vec![], vec![], vec![]);
         for (text, quote, no) in pieces(msg["q"].as_str().unwrap_or("")) {
             // What is in quotes is searched for as it is written.
             let loose = if quote { Loose::default() } else { loose };
-            let found = Word::all(&text, loose);
+            let found = if text.contains('|') && !quote {
+                Word::any(Word::all(&text, loose)).into_iter().collect()
+            } else {
+                Word::all(&text, loose)
+            };
             if found.is_empty() {
                 continue;
             }
@@ -170,7 +176,8 @@ fn near(at: &mut [Vec<Place>], step: u32) {
 /// The query in pieces: its text, whether in quotes, and whether to leave out.
 fn pieces(q: &str) -> Vec<(String, bool, bool)> {
     let quote = |c: char| matches!(c, '"' | '״' | '“' | '”' | '„');
-    let c: Vec<char> = q.chars().collect();
+    static OR: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\s*\|\s*").unwrap());
+    let c: Vec<char> = OR.replace_all(q, "|").chars().collect();
     let mut out = vec![];
     let mut i = 0;
     while i < c.len() {
@@ -220,22 +227,27 @@ type Form = (tantivy::postings::TermInfo, f32);
 
 fn forms(r: &SegmentReader, f: &Fields, w: &Word) -> Result<Vec<Form>> {
     let index = r.inverted_index(f.body)?;
-    let mut out = vec![];
-    if let Some(list) = w.listed() {
-        for t in list {
-            if let (Some(info), Some(k)) = (index.terms().get(t.as_bytes())?, w.fits(&t)) {
-                out.push((info, k))
+    let mut seen = std::collections::BTreeMap::new();
+    for one in w.each() {
+        if let Some(list) = one.listed() {
+            for t in list {
+                if let (Some(info), Some(k)) = (index.terms().get(t.as_bytes())?, w.fits(&t)) {
+                    seen.insert(t.into_bytes(), (info, k));
+                }
+            }
+            continue;
+        }
+        for p in one.patterns() {
+            let pattern = tantivy_fst::Regex::new(&p).map_err(|e| e.to_string())?;
+            let mut s = index.terms().search(&pattern).into_stream()?;
+            while s.advance() {
+                if let Some(k) = std::str::from_utf8(s.key()).ok().and_then(|t| w.fits(t)) {
+                    seen.insert(s.key().to_vec(), (s.value().clone(), k));
+                }
             }
         }
-        return Ok(out);
     }
-    let pattern = tantivy_fst::Regex::new(&w.pattern()).map_err(|e| e.to_string())?;
-    let mut s = index.terms().search(&pattern).into_stream()?;
-    while s.advance() {
-        if let Some(k) = std::str::from_utf8(s.key()).ok().and_then(|t| w.fits(t)) {
-            out.push((s.value().clone(), k))
-        }
-    }
+    let mut out: Vec<Form> = seen.into_values().collect();
     if out.len() > FORMS {
         out.sort_by_key(|x| std::cmp::Reverse(x.0.doc_freq));
         out.truncate(FORMS)
@@ -591,6 +603,17 @@ mod tests {
         );
         assert!(meet(json!({"q":"רבא רבא","how":"near","gap":9}), t).is_none());
         assert!(meet(json!({"q":"אמר אמר","how":"near","gap":1}), t).is_some());
+    }
+    #[test]
+    fn one_word_or_another() {
+        let t = "אמר רבא אמר רב נחמן הלכה כרבא";
+        assert_eq!(meet(json!({"q":"רבא | נחמן"}), t), Some(vec![vec![1, 4]]));
+        assert_eq!(
+            meet(json!({"q":"אביי|נחמן הלכה","how":"phrase"}), t),
+            Some(vec![vec![4], vec![5]])
+        );
+        assert_eq!(meet(json!({"q":"אביי|רבינא"}), t), None);
+        assert!(Plan::new(&json!({"q":"|"})).words.is_empty());
     }
     #[test]
     fn the_closest_stretch() {

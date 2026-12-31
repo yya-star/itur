@@ -14,6 +14,10 @@ put("שולחן קטן.txt", "רשימת רהיטים: שולחן, כיסא וא
 put("מכתב.html", "<p>שלחן ישן <b>למכירה</b></p><script>window.bad=1</script>");
 put("קוד.md", "# כותרת\n<img src=x onerror='window.bad=1'> &lt;img src=x onerror='window.bad=1'&gt; נרות");
 fs.copyFileSync(path.join(__dirname, "data/pdf/scanned.pdf"), path.join(docs, "סריקה.pdf"));
+fs.mkdirSync(path.join(docs, "ישן"));
+put("ישן/תות.txt", "תות אדום");
+put("תותים.txt", "תותים בסלסלה");
+fs.copyFileSync(path.join(__dirname, "data/office/c.pptx"), path.join(docs, "מצגת.pptx"));
 for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `מסמך ${i} עם אבטיח`);
 
 (async () => {
@@ -30,6 +34,7 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
   });
   await page.exposeFunction("toEngine", (s) => {
     const m = JSON.parse(s);
+    if (m.op === "pickskip") Object.assign(m, { op: "skip", path: path.join(docs, "ישן") });
     if (m.op === "pick") Object.assign(m, { op: "add", path: docs });
     if (m.op === "open" || m.op === "show") outside.push(m);
     child.stdin.write(JSON.stringify(m) + "\n");
@@ -49,7 +54,7 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
   const shot = (n) => pictures && page.screenshot({ path: path.join(pictures, n + ".png") });
   try {
     await page.getByRole("button", { name: "בחירת תיקייה" }).click();
-    await page.getByText("50 מסמכים באינדקס").waitFor();
+    await page.getByText("53 מסמכים באינדקס").waitFor();
     await page.locator("#q").fill("שולחן");
     await list(["שולחן קטן.txt", "הלכות שבת.txt"], "prefixes are on at first");
     await page.getByText("כתיב מלא וחסר").first().click();
@@ -89,6 +94,28 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     await page.locator("#hits").evaluate((h) => (h.scrollTop = h.scrollHeight));
     await page.waitForFunction(() => document.querySelectorAll(".hit").length === 45);
     assert.equal(new Set(await names()).size, 45, "each result once");
+    await page.locator("#q").fill("תות");
+    await list(["תות.txt"]);
+    await page.locator("#forms").check();
+    await list(["תות.txt", "תותים.txt"], "forms");
+    await page.locator("#copy").click();
+    await page.getByText("הועתקו 2 נתיבים").waitFor();
+    await page.locator("#here").click();
+    await list(["תות.txt"], "one folder only");
+    await page.locator("#folder").selectOption("");
+    await list(["תות.txt", "תותים.txt"]);
+    await page.locator("#folders").click();
+    await page.locator("#pickskip").click();
+    await page.getByText("לא נקראת").waitFor();
+    await page.keyboard.press("Escape");
+    await list(["תותים.txt"], "a folder that is left out");
+    await page.locator("#folders").click();
+    await page.getByRole("button", { name: "החזרה" }).click();
+    await page.keyboard.press("Escape");
+    await list(["תות.txt", "תותים.txt"], "and brought back");
+    await page.locator("#forms").uncheck();
+    await page.locator("#q").fill("תקציב");
+    await page.getByText("שקופית 2").first().waitFor();
     await page.locator("#q").fill("אין כזה דבר כלל");
     await page.getByText("לא נמצאו מסמכים").waitFor();
     await page.locator("#folders").click();

@@ -24,7 +24,9 @@ header{background:var(--card);border-bottom:1px solid var(--line);padding:12px 1
 #folder{max-width:230px}
 main{flex:1;display:flex;min-height:0}
 #side{width:44%;min-width:290px;display:flex;flex-direction:column;border-inline-end:1px solid var(--line)}
-#told{padding:7px 16px;color:var(--dim);font-size:14px;border-bottom:1px solid var(--line)}
+#head{display:flex;align-items:center;gap:8px;padding:5px 16px;min-height:40px;border-bottom:1px solid var(--line)}
+#told{flex:1;color:var(--dim);font-size:14px}
+#copy{font-size:13px;padding:2px 9px}
 #hits{flex:1;overflow:auto;padding:8px}
 .hit{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 13px;margin-bottom:7px;cursor:pointer}
 .hit:hover{border-color:var(--main)}
@@ -69,6 +71,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <label id="gapbox" hidden>עד <input id="gap" type="number" min="0" max="200" value="5" style="width:64px"> מילים ביניהן</label>
 <label id="orderbox" hidden><input id="ordered" type="checkbox">לפי הסדר</label>
 <label title="שולחן, וגם: והשולחן, בשולחן"><input id="prefix" type="checkbox" checked>אותיות שימוש</label>
+<label title="ספר, וגם: ספרים, ספרו, ספריהם"><input id="forms" type="checkbox">נטיות</label>
 <label title="שולחן, וגם: שלחן"><input id="spelling" type="checkbox">כתיב מלא וחסר</label>
 <label><input id="names" type="checkbox">רק בשם הקובץ</label>
 <select id="kind" aria-label="סוג הקובץ"></select>
@@ -78,12 +81,12 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 </div>
 </header>
 <main>
-<section id="side"><div id="told" role="status"></div><div id="hits" role="listbox" aria-label="תוצאות" tabindex="0"></div></section>
+<section id="side"><div id="head"><div id="told" role="status"></div><button id="copy" hidden>העתקת הרשימה</button></div><div id="hits" role="listbox" aria-label="תוצאות" tabindex="0"></div></section>
 <section id="view">
 <div class="row" id="bar" hidden>
 <div id="title"></div><span id="which"></span>
 <button id="prev" title="Shift+F3">הקודם</button><button id="next" title="F3">הבא</button>
-<button id="open" class="main" title="Ctrl+Enter">פתיחה</button><button id="show">הצגה בתיקייה</button>
+<button id="open" class="main" title="Ctrl+Enter">פתיחה</button><button id="show">הצגה בתיקייה</button><button id="here" title="חיפוש רק בתיקייה של המסמך הזה">רק בתיקייה זו</button>
 </div>
 <div id="text" tabindex="0"><div class="empty">בחירת תוצאה תציג כאן את המסמך</div></div>
 </section>
@@ -92,7 +95,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 
 <dialog id="foldersbox"><h2>תיקיות</h2><p>איתור מחפשת בתיקיות האלה ובכל מה שבתוכן. המסמכים נקראים בלבד ואינם משתנים.</p>
 <div id="list"></div>
-<div class="row" style="margin-top:12px"><button id="pick" class="main">הוספת תיקייה</button><button id="refresh">בדיקת שינויים עכשיו</button></div>
+<div class="row" style="margin-top:12px"><button id="pick" class="main">הוספת תיקייה</button><button id="pickskip">תיקייה שלא תיקרא</button><button id="refresh">בדיקת שינויים עכשיו</button></div>
 <p id="folderbad" class="bad" role="alert"></p>
 <div id="badsbox" hidden><h3>קבצים שהטקסט שלהם לא נקרא</h3><p id="badstold"></p><div id="bads"></div></div>
 <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="close">סגירה</button></div></dialog>
@@ -103,7 +106,7 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <div class="item"><span>שמירת חיפושים אחרונים</span><input id="keeprecent" aria-label="שמירת חיפושים אחרונים" type="checkbox"></div>
 <div class="item"><span>בניית האינדקס מחדש. המסמכים אינם משתנים</span><button id="anew">בנייה מחדש</button></div>
 <h3>איך מחפשים</h3>
-<p><b>"אמר רבא"</b> במירכאות: המילים צמודות וכפי שנכתבו.<br><b>-מילה</b> עם מינוס לפניה: רק מסמכים שאינה בהם.<br><b>ספר*</b> עם כוכבית: כל מילה שמתחילה כך. אפשר גם <b>*ספר</b> וגם <b>ס*ר</b>.</p>
+<p><b>"אמר רבא"</b> במירכאות: המילים צמודות וכפי שנכתבו.<br><b>-מילה</b> עם מינוס לפניה: רק מסמכים שאינה בהם.<br><b>ספר*</b> עם כוכבית: כל מילה שמתחילה כך. אפשר גם <b>*ספר</b> וגם <b>ס*ר</b>.<br><b>שולחן|כיסא</b> עם קו ביניהן: אחת המילים.<br><b>שולחן~</b> עם גל אחריה: גם בשגיאה של אות אחת.</p>
 <p><kbd>↑</kbd> <kbd>↓</kbd> מעבר בין התוצאות, <kbd>F3</kbd> למקום הבא במסמך, <kbd>Ctrl+Enter</kbd> לפתיחת המסמך, <kbd>Ctrl+F</kbd> לשורת החיפוש.</p>
 <p>האינדקס כולל עותק של הטקסט מהמסמכים. הוא נשמר במחשב הזה בלבד, בתיקייה <span dir="ltr">%LOCALAPPDATA%\Itur</span>. הסרת תיקייה מהרשימה מוציאה את המסמכים שלה מהחיפוש.</p>
 <p id="version"></p>
@@ -111,8 +114,8 @@ kbd{border:1px solid var(--line);border-radius:4px;padding:0 5px;font:inherit;fo
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const KINDS = ["Word", "PDF", "טקסט", "דף אינטרנט", "ספר EPUB"];
-const TICKS = ["prefix", "spelling", "names", "ordered"], CHOICES = ["how", "gap", "sort"];
+const KINDS = ["Word", "PDF", "טקסט", "דף אינטרנט", "ספר EPUB", "Excel", "מצגת"], SLIDES = 6;
+const TICKS = ["prefix", "forms", "spelling", "names", "ordered"], CHOICES = ["how", "gap", "sort"];
 let seq = 0, state = null, prefs = {}, hits = [], total = 0, picked = -1, asked = null, begins = false, shown = null, wasBusy = false;
 const waiting = new Map();
 function ask(op, more = {}) {
@@ -158,6 +161,7 @@ async function search(keep) {
     hits = [];
     total = 0;
     $("told").textContent = "";
+    $("copy").hidden = true;
     $("hits").replaceChildren();
     look(-1);
     kinds();
@@ -175,6 +179,7 @@ async function search(keep) {
   total = r.total;
   begins = r.begins;
   kinds(r.kinds);
+  $("copy").hidden = !total;
   $("told").textContent = total
     ? count(total, "מסמך אחד", "מסמכים") + (begins ? ". המילה לא נמצאה כמו שהיא, ולכן מוצגות מילים שמתחילות בה" : "") + ` (${(r.took / 1000).toFixed(2)} שנ׳)`
     : "לא נמצאו מסמכים";
@@ -191,8 +196,10 @@ async function search(keep) {
 function advice(q, r) {
   if (state?.busy) return "הקבצים עדיין נקראים. ייתכן שהתוצאות יגיעו בהמשך";
   if (r.kinds.some((n) => n)) return "יש תוצאות בסוגי קבצים אחרים";
+  if (q.folder) return "החיפוש מוגבל לתיקייה אחת. אפשר לבחור ״כל התיקיות״";
+  if (!q.forms) return "אפשר לנסות עם ״נטיות״";
   if (!q.spelling) return "אפשר לנסות עם ״כתיב מלא וחסר״";
-  return "אפשר לנסות פחות מילים, או מילה עם כוכבית בסופה";
+  return "אפשר לנסות פחות מילים, או סימן ~ אחרי מילה שאולי נכתבה בשגיאה";
 }
 function pieces(list, into, each) {
   list.forEach((t, i) => {
@@ -207,7 +214,7 @@ function card(h, i) {
   c.setAttribute("aria-selected", "false");
   c.append(el("div", "name", h.name));
   const about = [KINDS[h.kind], new Date(h.time).toLocaleDateString("he-IL")];
-  if (h.page) about.push(`עמוד ${h.page}`);
+  if (h.page) about.push(`${h.kind === SLIDES ? "שקופית" : "עמוד"} ${h.page}`);
   if (h.count > 1) about.push(`${h.count.toLocaleString("he")} מופעים`);
   const where = h.path.slice(0, -h.name.length - 1);
   about.push(`\u2068${where}\u2069`);
@@ -283,7 +290,7 @@ async function load(path, hit, mine) {
   const all = document.createDocumentFragment();
   let page = r.page;
   const paged = r.page > 1 || r.pieces.some((t) => t.includes("\f"));
-  const sign = () => all.append(el("span", "page", `עמוד ${page}`));
+  const sign = () => all.append(el("span", "page", `${r.kind === SLIDES ? "שקופית" : "עמוד"} ${page}`));
   if (paged) sign();
   if (r.before) all.append(el("span", "page", "כאן מוצג חלק מהמסמך"));
   pieces(r.pieces, all, (t) =>
@@ -325,6 +332,24 @@ async function outside(op) {
   const r = await ask(op, { path: shown.path });
   if (r.error) $("told").textContent = r.error;
 }
+$("here").onclick = () => {
+  if (!shown) return;
+  const f = shown.path.replace(/[\\/][^\\/]*$/, "");
+  if (![...$("folder").options].some((o) => o.value === f)) $("folder").append(new Option(f.split(/[\\/]/).pop(), f));
+  $("folder").value = f;
+  search();
+};
+$("copy").onclick = async () => {
+  const r = await ask("list", asked);
+  if (r.error) return void ($("told").textContent = r.error);
+  const t = el("textarea");
+  t.value = r.paths.join("\r\n");
+  document.body.append(t);
+  t.select();
+  const ok = document.execCommand("copy");
+  t.remove();
+  $("told").textContent = !ok ? "ההעתקה לא הצליחה" : `הועתקו ${count(r.paths.length, "נתיב אחד", "נתיבים")}` + (r.total > r.paths.length ? ` מתוך ${r.total.toLocaleString("he")}` : "");
+};
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 $("open").onclick = () => outside("open");
@@ -394,14 +419,15 @@ $("settings").onclick = () => {
 document.querySelectorAll(".close").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
 
 // Folders and the state of the index
-async function pick() {
-  const r = await ask("pick");
+async function pick(op) {
+  const r = await ask(op === "pickskip" ? op : "pick");
   if (r.cancel) return;
   $("folderbad").textContent = r.error || "";
   if (!r.error) told(r);
   else if (!$("foldersbox").open) $("foldersbox").showModal();
 }
 $("pick").onclick = pick;
+$("pickskip").onclick = () => pick("pickskip");
 $("refresh").onclick = async () => told(await ask("refresh"));
 $("folders").onclick = () => {
   $("folderbad").textContent = "";
@@ -441,22 +467,27 @@ function told(s) {
   }
   $("count").textContent = count(s.documents, "מסמך אחד באינדקס", "מסמכים באינדקס");
   $("now").classList.toggle("bad", !!s.problem);
-  $("now").textContent = s.problem || (s.total ? `נקראו ${s.done.toLocaleString("he")} מתוך ${s.total.toLocaleString("he")}: ${s.now}` : s.busy ? "בודקת מה השתנה" : s.missing.length ? "תיקייה אחת או יותר אינה נגישה כרגע" : "האינדקס מעודכן");
-  const now = JSON.stringify([s.folders, s.missing]);
+  $("now").textContent = s.problem || (s.total ? `נקראו ${s.done.toLocaleString("he")} מתוך ${s.total.toLocaleString("he")}: ${s.now}` : s.busy ? "בדיקת שינויים" : s.missing.length ? "תיקייה אחת או יותר אינה נגישה כרגע" : "האינדקס מעודכן");
+  const now = JSON.stringify([s.folders, s.skip, s.missing]);
   if (now !== drawn) {
     drawn = now;
     const was = $("folder").value;
     $("folder").replaceChildren(new Option("כל התיקיות", ""), ...s.folders.map((f) => new Option(f.split(/[\\/]/).pop() || f, f)));
-    $("folder").value = s.folders.includes(was) ? was : "";
+    if (was && s.folders.some((f) => was === f || was.startsWith(f + "/") || was.startsWith(f + "\\"))) {
+      if (!s.folders.includes(was)) $("folder").append(new Option(was.split(/[\\/]/).pop(), was));
+      $("folder").value = was;
+    }
     $("list").replaceChildren(
-      ...s.folders.map((f) => {
-        const e = el("div", "item"), t = el("span", "", f), b = el("button", "", "הסרה");
+      ...[...s.folders, ...s.skip].map((f, i) => {
+        const left = i >= s.folders.length;
+        const e = el("div", "item"), t = el("span", "", f), b = el("button", "", left ? "החזרה" : "הסרה");
         t.dir = "ltr";
         t.style.textAlign = "right";
-        b.title = "הקבצים עצמם אינם נמחקים";
+        b.title = left ? "לקרוא שוב את התיקייה" : "הקבצים עצמם אינם נמחקים";
         b.onclick = async () => told(await ask("remove", { path: f }));
         e.append(t);
         if (s.missing.includes(f)) e.append(el("div", "bad", "לא נגישה כרגע"));
+        if (left) e.append(el("div", "about", "לא נקראת"));
         e.append(b);
         return e;
       }),

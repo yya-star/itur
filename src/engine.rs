@@ -1,8 +1,9 @@
 // What the page asks for, and the answers. One request and one answer, in JSON.
 use crate::{
+    files::Kind,
     find::{self, Found, Hit, Limits, Plan},
     hebrew,
-    index::{self, Job, Store, NAMES},
+    index::{self, Job, Places, Store, NAMES},
     Result,
 };
 use serde_json::{json, Value};
@@ -58,7 +59,7 @@ impl Engine {
                 }),
             Err(_) => json!({}),
         };
-        let store = Store::open(&dir, folders(&settings))?;
+        let store = Store::open(&dir, places(&settings))?;
         Ok(Self {
             dir,
             settings: Mutex::new(settings),
@@ -84,10 +85,30 @@ impl Engine {
             "text" => self.text(msg),
             "add" => self.add(Path::new(path()?)),
             "remove" => {
-                let mut list = folders(&self.settings.lock().unwrap());
-                list.retain(|p| p != Path::new(path().unwrap_or("")));
-                self.keep(list)
+                let gone = Path::new(path()?);
+                let mut p = places(&self.settings.lock().unwrap());
+                p.folders.retain(|f| f != gone);
+                // What was left out of a folder goes with it.
+                p.skip
+                    .retain(|s| s != gone && p.folders.iter().any(|f| s.starts_with(f)));
+                self.keep(p)
             }
+            "skip" => {
+                let gone: PathBuf = Path::new(path()?).components().collect();
+                let mut p = places(&self.settings.lock().unwrap());
+                if p.folders.contains(&gone) {
+                    return Err("זו תיקייה מהרשימה עצמה. אפשר להסיר אותה".into());
+                }
+                if !p.folders.iter().any(|f| gone.starts_with(f)) {
+                    return Err("התיקייה אינה בתוך אחת התיקיות שברשימה".into());
+                }
+                p.skip.retain(|s| !s.starts_with(&gone));
+                if !p.skip.iter().any(|s| gone.starts_with(s)) {
+                    p.skip.push(gone)
+                }
+                self.keep(p)
+            }
+            "list" => self.list(msg),
             "refresh" => {
                 self.store.ask(Job::All);
                 self.state()
@@ -121,6 +142,7 @@ impl Engine {
         let s = self.settings.lock().unwrap();
         Ok(json!({
             "folders": s["folders"].as_array().cloned().unwrap_or_default(),
+            "skip": s["skip"].as_array().cloned().unwrap_or_default(),
             "prefs": s["prefs"],
             "documents": self.store.reader.searcher().num_docs(),
             "busy": p.busy || p.asked > 0, "done": p.done, "total": p.total, "now": p.now,
@@ -145,23 +167,30 @@ impl Engine {
         if p.starts_with(&self.dir) {
             return Err("זו התיקייה של איתור עצמה".into());
         }
-        let mut list = folders(&self.settings.lock().unwrap());
+        let mut all = places(&self.settings.lock().unwrap());
+        let list = &mut all.folders;
+        if all.skip.contains(&p) {
+            // Chosen again after it was left out.
+            all.skip.retain(|s| *s != p);
+            return self.keep(all);
+        }
         if let Some(up) = list.iter().find(|f| p.starts_with(f)) {
             return Err(format!("התיקייה כבר כלולה ב־{}", up.display()).into());
         }
         list.retain(|f| !f.starts_with(&p));
         list.push(p);
-        self.keep(list)
+        self.keep(all)
     }
-    fn keep(&self, list: Vec<PathBuf>) -> Result<Value> {
+    fn keep(&self, p: Places) -> Result<Value> {
         {
             let mut s = self.settings.lock().unwrap();
             let mut new = s.clone();
-            new["folders"] = json!(list);
+            new["folders"] = json!(p.folders);
+            new["skip"] = json!(p.skip);
             self.write(&new)?;
             *s = new;
         }
-        self.store.set_roots(list);
+        self.store.set_roots(p);
         self.state()
     }
     /// The files that are found by their names only, and why.
@@ -246,7 +275,7 @@ impl Engine {
             if let Some(p) = h.place {
                 let (pieces, at) = snippet(&plan, body, p - NAMES);
                 hit["snippet"] = pieces;
-                if h.kind == crate::files::Kind::Pdf as u64 {
+                if h.kind == Kind::Pdf as u64 || h.kind == Kind::Slides as u64 {
                     hit["page"] = json!(1 + body[..at].matches('\u{c}').count())
                 }
             }
@@ -260,6 +289,19 @@ impl Engine {
             "begins": l.begins,
             "took": l.took,
         }))
+    }
+    /// The paths of all that the last search found, for copying.
+    fn list(&self, msg: &Value) -> Result<Value> {
+        const MOST: usize = 5000;
+        self.search(msg)?;
+        let last = self.last.lock().unwrap();
+        let l = last.as_ref().ok_or("אין תוצאות")?;
+        let mut paths = vec![];
+        for h in l.found.hits.iter().take(MOST) {
+            let d: TantivyDocument = l.searcher.doc(h.at)?;
+            paths.push(text(&d, self.store.fields.path).to_string())
+        }
+        Ok(json!({"paths":paths,"total":l.found.hits.len()}))
     }
     /// The text of a document with the places that were found in it, or a part
     /// of a long one around place number `hit`.
@@ -283,6 +325,7 @@ impl Engine {
         let within = &marks[first..marks.partition_point(|m| m.1 <= b).max(first)];
         Ok(json!({
             "name": text(&d, f.name),
+            "kind": number(&d, f.kind),
             "why": text(&d, f.why),
             "pieces": cut(body, a, b, within),
             "first": first,
@@ -294,11 +337,17 @@ impl Engine {
         }))
     }
 }
-fn folders(settings: &Value) -> Vec<PathBuf> {
-    settings["folders"]
-        .as_array()
-        .map(|a| a.iter().filter_map(Value::as_str).map(Into::into).collect())
-        .unwrap_or_default()
+fn places(settings: &Value) -> Places {
+    let get = |k: &str| {
+        settings[k]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(Into::into).collect())
+            .unwrap_or_default()
+    };
+    Places {
+        folders: get("folders"),
+        skip: get("skip"),
+    }
 }
 fn text(d: &TantivyDocument, f: tantivy::schema::Field) -> &str {
     d.get_first(f).and_then(|v| v.as_str()).unwrap_or("")

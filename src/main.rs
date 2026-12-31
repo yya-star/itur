@@ -5,6 +5,7 @@ mod files;
 mod find;
 mod hebrew;
 mod index;
+mod office;
 mod pdf;
 #[cfg(windows)]
 mod window;

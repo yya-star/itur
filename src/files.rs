@@ -25,10 +25,14 @@ pub enum Kind {
     Text = 2,
     Web = 3,
     Book = 4,
+    Sheet = 5,
+    Slides = 6,
 }
 pub fn kind(ext: &str) -> Option<Kind> {
     Some(match ext {
-        "docx" | "docm" | "dotx" | "dotm" | "odt" => Kind::Word,
+        "docx" | "docm" | "dotx" | "dotm" | "odt" | "doc" | "dot" | "rtf" => Kind::Word,
+        "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => Kind::Sheet,
+        "pptx" | "pptm" | "ppsx" | "ppt" | "pps" | "odp" => Kind::Slides,
         "pdf" => Kind::Pdf,
         "txt" | "text" | "md" | "markdown" | "csv" | "log" => Kind::Text,
         "html" | "htm" | "xhtml" => Kind::Web,
@@ -50,20 +54,13 @@ pub struct Row {
     /// Footnotes, by their place in the line in UTF-16 units.
     pub notes: Vec<(usize, String)>,
 }
-pub fn read(path: &Path) -> Result<Vec<Row>> {
-    if std::fs::metadata(path)?.len() > BIG {
-        return Err("הקובץ גדול מדי. איתור קוראת קבצים עד 128MB".into());
-    }
-    let bytes = std::fs::read(path)?;
-    parse(&extension(path), &bytes)
-}
 pub fn parse(ext: &str, bytes: &[u8]) -> Result<Vec<Row>> {
     let rows = match ext {
         "txt" | "text" | "csv" | "log" => text(&unicode(bytes)?),
         "md" | "markdown" => markdown(&unicode(bytes)?),
         "html" | "htm" | "xhtml" => html(&unicode(bytes)?),
         "docx" | "docm" | "dotx" | "dotm" => word(&Zip::open(bytes)?)?,
-        "odt" => open_document(&Zip::open(bytes)?)?,
+        "odt" | "odp" => open_document(&Zip::open(bytes)?)?,
         "epub" => epub(&Zip::open(bytes)?)?,
         _ => return Err("סוג הקובץ אינו נתמך".into()),
     };
@@ -80,14 +77,101 @@ pub fn plain(path: &Path) -> Result<Option<String>> {
         let pages = crate::pdf::text_of(path)?;
         return Ok(crate::pdf::has_text(&pages).then(|| pages.join("\u{c}")));
     }
+    if std::fs::metadata(path)?.len() > BIG {
+        return Err("הקובץ גדול מדי. איתור קוראת קבצים עד 128MB".into());
+    }
+    let (ext, bytes) = (extension(path), std::fs::read(path)?);
+    if let Some(r) = crate::office::by_content(&ext, &bytes) {
+        return r.map(Some);
+    }
+    let ext = match &ext[..] {
+        // A new document, or a page, that was given an old name.
+        "doc" | "dot" if bytes.starts_with(b"PK") => "docx",
+        "doc" | "dot" => "html",
+        "ppt" | "pps" => "pptx",
+        e => e,
+    };
+    if matches!(ext, "pptx" | "pptm" | "ppsx") {
+        return slides(&Zip::open(&bytes)?).map(Some);
+    }
     let mut out = String::new();
-    for r in read(path)? {
+    for r in parse(ext, &bytes)? {
         for part in std::iter::once(&r.html).chain(r.notes.iter().map(|n| &n.1)) {
             out.push_str(&unmark(part));
             out.push('\n')
         }
     }
     Ok(Some(out))
+}
+/// The slides of a presentation, by their numbers, each with its notes.
+fn slides(z: &Zip) -> Result<String> {
+    let number = |name: &str| -> Option<u32> {
+        name.strip_prefix("ppt/slides/slide")?
+            .strip_suffix(".xml")?
+            .parse()
+            .ok()
+    };
+    let mut list: Vec<u32> = z.list.keys().filter_map(|n| number(n)).collect();
+    list.sort_unstable();
+    // The order in which they are shown, when it can be read.
+    static SHOWN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"<p:sldId [^>]*r:id="([^"]+)""#).unwrap());
+    static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new("<Relationship [^>]*>").unwrap());
+    let links = z.get("ppt/_rels/presentation.xml.rels").unwrap_or_default();
+    let links: HashMap<String, u32> = LINK
+        .find_iter(&links)
+        .filter_map(|l| {
+            let to = attribute(l.as_str(), "Target")?;
+            let to = to.trim_start_matches('/').trim_start_matches("ppt/");
+            Some((attribute(l.as_str(), "Id")?, number(&format!("ppt/{to}"))?))
+        })
+        .collect();
+    let shown = z.get("ppt/presentation.xml").unwrap_or_default();
+    let shown: Vec<u32> = SHOWN
+        .captures_iter(&shown)
+        .filter_map(|c| links.get(&c[1]).copied())
+        .collect();
+    if shown.len() == list.len() {
+        list = shown
+    }
+    static NOTES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"notesSlides/(notesSlide\d+\.xml)").unwrap());
+    let mut out = vec![];
+    for n in list {
+        let mut text = drawn(
+            &z.get(&format!("ppt/slides/slide{n}.xml"))
+                .unwrap_or_default(),
+        );
+        let links = z
+            .get(&format!("ppt/slides/_rels/slide{n}.xml.rels"))
+            .unwrap_or_default();
+        if let Some(c) = NOTES.captures(&links) {
+            text += &drawn(
+                &z.get(&format!("ppt/notesSlides/{}", &c[1]))
+                    .unwrap_or_default(),
+            )
+        }
+        out.push(text)
+    }
+    if out.iter().all(|t| t.trim().is_empty()) {
+        return Err(EMPTY.into());
+    }
+    Ok(out.join("\u{c}"))
+}
+/// The paragraphs of a drawing of Office.
+fn drawn(xml: &str) -> String {
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?s)<a:t(?:\s[^>]*)?>(.*?)</a:t>|<a:(?:br|tab)\b|</a:p>").unwrap()
+    });
+    let mut out = String::new();
+    for c in PART.captures_iter(xml) {
+        match c.get(1) {
+            Some(t) => out.push_str(&html_escape::decode_html_entities(t.as_str())),
+            None if !out.is_empty() && !out.ends_with('\n') => out.push('\n'),
+            None => (),
+        }
+    }
+    out
 }
 /// Text without its light HTML.
 fn unmark(s: &str) -> String {
@@ -134,7 +218,7 @@ fn unicode(b: &[u8]) -> Result<String> {
     })
 }
 /// One byte of Windows-1255.
-fn hebrew(c: u8) -> char {
+pub fn hebrew(c: u8) -> char {
     const HIGH: [u16; 32] = [
         0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0xFFFD,
         0x2039, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022,

@@ -289,3 +289,55 @@ fn long_documents_are_shown_in_parts() {
     );
     assert_eq!(c["pieces"][2], " סוף\n");
 }
+
+#[test]
+fn folders_that_are_left_out() {
+    let p = Place::new("skip");
+    p.write("a.txt", "דבר");
+    p.write("sub/b.txt", "דבר");
+    let e = begin(&p);
+    let sub = p.docs().join("sub");
+    ask(&e, json!({"op":"skip","path":sub}));
+    rest(&e);
+    assert_eq!(names(&e, json!({"q":"דבר"})), ["a.txt"]);
+    // A change inside it, or a new look at everything, does not bring it back.
+    p.write("sub/c.txt", "דבר");
+    p.write("d.txt", "דבר");
+    until("a new file", || names(&e, json!({"q":"דבר"})).len() == 2);
+    ask(&e, json!({"op":"refresh"}));
+    rest(&e);
+    assert_eq!(
+        names(&e, json!({"q":"דבר","sort":"name"})),
+        ["a.txt", "d.txt"]
+    );
+    ask(&e, json!({"op":"remove","path":sub}));
+    rest(&e);
+    assert_eq!(names(&e, json!({"q":"דבר"})).len(), 4);
+    for bad in [p.docs(), p.0.clone()] {
+        assert!(e.answer(&json!({"op":"skip","path":bad}))["error"].is_string());
+    }
+}
+#[test]
+fn forms_mistakes_and_a_list() {
+    let p = Place::new("forms");
+    p.write("1.txt", "בספריו הרבים");
+    p.write("2.txt", "ספר אחד");
+    p.write("3.txt", "מכונית");
+    let e = begin(&p);
+    let find = |q: &str, forms: bool| {
+        names(
+            &e,
+            json!({"q":q,"prefix":true,"spelling":true,"forms":forms}),
+        )
+    };
+    assert_eq!(find("ספר", true), ["2.txt", "1.txt"]);
+    assert_eq!(find("ספר", false), ["2.txt"]);
+    assert_eq!(find("ספרים", true).len(), 2);
+    assert_eq!(find("מכנוית~", false), ["3.txt"]);
+    assert_eq!(find("אחד|מכונית", false).len(), 2);
+    let r = ask(&e, json!({"op":"list","q":"אחד|מכונית","sort":"name"}));
+    assert_eq!(
+        r["paths"],
+        json!([p.docs().join("2.txt"), p.docs().join("3.txt")])
+    );
+}

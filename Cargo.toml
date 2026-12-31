@@ -1,6 +1,6 @@
 [package]
 name="itur"
-version="0.1.0"
+version="0.2.0"
 edition="2021"
 description="חיפוש מהיר בתוכן המסמכים שבמחשב, בעברית"
 [dependencies]
@@ -13,6 +13,10 @@ html-escape="0.2"
 miniz_oxide={version="0.8",features=["with-alloc"]}
 # The text of PDF files. Pure Rust.
 pdf-extract="0.12.1"
+# Workbooks of Excel, old and new, and of LibreOffice.
+calamine="0.41"
+# The container of the old files of Office.
+cfb="0.17"
 # Tells when files change.
 notify="8"
 [target.'cfg(windows)'.dependencies]
