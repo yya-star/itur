@@ -57,6 +57,9 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     await page.getByText("53 מסמכים באינדקס").waitFor();
     await page.locator("#q").fill("שולחן");
     await list(["שולחן קטן.txt", "הלכות שבת.txt"], "prefixes are on at first");
+    const about = await page.locator(".hit .about").first().textContent();
+    assert(/^2 מופעים · /.test(about) && about.includes(docs), about);
+    assert(!/טקסט|202\d/.test(about.replace(docs, "")), "neither the kind nor the date: " + about);
     await page.getByText("כתיב מלא וחסר").first().click();
     await page.locator(".hit", { hasText: "מכתב.html" }).waitFor();
     assert.equal((await names()).length, 3, "spelling adds, and takes nothing away");
@@ -116,7 +119,7 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     await list(["תות.txt", "תותים.txt"], "and brought back");
     await page.locator("#forms").uncheck();
     await page.locator("#q").fill("תקציב");
-    await page.getByText("שקופית 2").first().waitFor();
+    await page.locator("#text .page", { hasText: "שקופית 2" }).waitFor();
     await page.locator("#q").fill("אין כזה דבר כלל");
     await page.getByText("לא נמצאו מסמכים").waitFor();
     await page.locator("#folders").click();

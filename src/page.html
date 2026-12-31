@@ -215,13 +215,11 @@ function card(h, i) {
   c.setAttribute("role", "option");
   c.setAttribute("aria-selected", "false");
   c.append(el("div", "name", h.name));
-  const about = [KINDS[h.kind], new Date(h.time).toLocaleDateString("he-IL")];
-  if (h.page) about.push(`${h.kind === SLIDES ? "שקופית" : "עמוד"} ${h.page}`);
-  if (h.count > 1) about.push(`${h.count.toLocaleString("he")} מופעים`);
+  const about = [count(h.count, "מופע אחד", "מופעים")];
   const where = h.path.slice(0, -h.name.length - 1);
   about.push(`\u2068${where}\u2069`);
   const a = el("div", "about", about.join(" · "));
-  a.title = h.path;
+  a.title = `${h.path}\n${new Date(h.time).toLocaleDateString("he-IL")}`;
   c.append(a);
   if (h.snippet) c.append(pieces(h.snippet.map((s) => s.replace(/\s+/g, " ")), el("div", "snip")));
   else if (h.why) c.append(el("div", "about", h.why));
