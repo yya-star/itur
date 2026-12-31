@@ -72,6 +72,7 @@ for (let i = 0; i < 45; i++) put(`רבים ${String(i).padStart(2, "0")}.txt`, `
     assert.equal(await page.locator("#which").textContent(), "2 מתוך 2");
     assert.equal(await page.locator("mark.now").textContent(), "השולחן");
     assert(await page.locator("#text").evaluate((t) => t.scrollTop > 200), "the place is in view");
+    assert(await page.locator("#bar").evaluate((b) => b.offsetHeight < 60), "the buttons are in one line");
     await shot("search");
     await page.keyboard.press("Control+Enter");
     await page.waitForFunction(() => document.getElementById("told").textContent.length > 0);
